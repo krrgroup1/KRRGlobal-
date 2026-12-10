@@ -1,0 +1,14 @@
+Options -Indexes
+RewriteEngine On
+
+# Force HTTPS on cPanel / Apache hosting
+RewriteCond %{HTTPS} !=on
+RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
+# Block direct HTTP access to private storage and configuration
+RewriteRule ^(private_storage|config|database|src)/ - [F,L]
+
+# Route clean URLs to PHP front controller
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^ index.php [L,QSA]

@@ -1,0 +1,14 @@
+node_modules/
+build/
+dist/
+coverage/
+backups/
+.DS_Store
+*.log
+.env*
+!.env.example
+data/*.db*
+private_storage/*
+!private_storage/.gitkeep
+php-core/vendor/
+php-core/.env*

@@ -1,0 +1,1206 @@
+import Database from 'better-sqlite3';
+import fs from 'fs';
+import path from 'path';
+
+const DATA_DIR = path.resolve(process.cwd(), 'data');
+if (!fs.existsSync(DATA_DIR)) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+}
+
+export const STORAGE_BASE_DIR = path.resolve(process.cwd(), 'private_storage');
+export const DOCUMENTS_DIR = path.join(STORAGE_BASE_DIR, 'documents');
+export const PROOFS_DIR = path.join(STORAGE_BASE_DIR, 'proofs');
+export const RECEIPTS_DIR = path.join(STORAGE_BASE_DIR, 'receipts');
+export const BRANDING_DIR = path.join(STORAGE_BASE_DIR, 'branding');
+export const SIGNATURES_DIR = path.join(STORAGE_BASE_DIR, 'signatures');
+export const SCANNER_DIR = path.join(STORAGE_BASE_DIR, 'scanner_uploads');
+
+for (const dir of [STORAGE_BASE_DIR, DOCUMENTS_DIR, PROOFS_DIR, RECEIPTS_DIR, BRANDING_DIR, SIGNATURES_DIR, SCANNER_DIR]) {
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+}
+
+const DB_PATH = path.join(DATA_DIR, 'krr_global.db');
+export const db = new Database(DB_PATH);
+
+db.pragma('journal_mode = WAL');
+db.pragma('foreign_keys = ON');
+
+function ensureColumn(table: string, column: string, definition: string): void {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+
+export function initializeDatabase(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS schools (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      slug TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      slogan TEXT DEFAULT '',
+      logo_url TEXT DEFAULT '',
+      country TEXT NOT NULL DEFAULT 'CM',
+      currency TEXT NOT NULL DEFAULT 'XAF',
+      timezone TEXT NOT NULL DEFAULT 'Africa/Douala',
+      address TEXT DEFAULT '',
+      city TEXT DEFAULT '',
+      region TEXT DEFAULT '',
+      phone TEXT DEFAULT '',
+      email TEXT DEFAULT '',
+      website TEXT DEFAULT '',
+      registration_number TEXT DEFAULT '',
+      tax_id TEXT DEFAULT '',
+      receipt_declaration TEXT DEFAULT 'This receipt acknowledges the payment amount stated above, as reviewed and confirmed by the authorized school administration. It is an official record of the confirmed payment and should be retained for future reference.',
+      authorized_signatory_name TEXT DEFAULT '',
+      authorized_signatory_title TEXT DEFAULT 'School Bursar',
+      white_label_footer INTEGER NOT NULL DEFAULT 1,
+      seo_title TEXT DEFAULT '',
+      seo_description TEXT DEFAULT '',
+      seo_keywords TEXT DEFAULT '',
+      public_description TEXT DEFAULT '',
+      academic_programmes TEXT DEFAULT '',
+      facilities TEXT DEFAULT '',
+      faqs_json TEXT DEFAULT '[]',
+      subscription_plan TEXT NOT NULL DEFAULT 'STANDARD',
+      subscription_status TEXT NOT NULL DEFAULT 'ACTIVE',
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS school_subscriptions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      plan_name TEXT NOT NULL,
+      billing_cycle TEXT NOT NULL DEFAULT 'ANNUAL',
+      status TEXT NOT NULL DEFAULT 'ACTIVE',
+      starts_at TEXT NOT NULL DEFAULT (datetime('now')),
+      ends_at TEXT,
+      max_students INTEGER NOT NULL DEFAULT 1000,
+      white_label_enabled INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER REFERENCES schools(id) ON DELETE CASCADE,
+      full_name TEXT NOT NULL,
+      email TEXT NOT NULL UNIQUE,
+      phone TEXT DEFAULT '',
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL CHECK (role IN (
+        'platform_super_admin',
+        'school_owner',
+        'principal',
+        'bursar',
+        'accountant',
+        'admissions_officer',
+        'teacher',
+        'parent',
+        'student'
+      )),
+      language TEXT NOT NULL DEFAULT 'en' CHECK (language IN ('en', 'fr')),
+      mfa_enabled INTEGER NOT NULL DEFAULT 0,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS sessions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      token_hash TEXT NOT NULL UNIQUE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      expires_at TEXT NOT NULL,
+      ip_address TEXT DEFAULT '',
+      user_agent TEXT DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS academic_years (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      start_date TEXT NOT NULL,
+      end_date TEXT NOT NULL,
+      is_current INTEGER NOT NULL DEFAULT 0,
+      UNIQUE(school_id, name)
+    );
+
+    CREATE TABLE IF NOT EXISTS classes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      academic_year_id INTEGER NOT NULL REFERENCES academic_years(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      section TEXT DEFAULT 'General',
+      level_order INTEGER NOT NULL DEFAULT 1,
+      min_promotion_average REAL NOT NULL DEFAULT 10.0,
+      UNIQUE(school_id, academic_year_id, name, section)
+    );
+
+    CREATE TABLE IF NOT EXISTS subjects (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      code TEXT NOT NULL,
+      coefficient REAL NOT NULL DEFAULT 1.0,
+      UNIQUE(school_id, code)
+    );
+
+    CREATE TABLE IF NOT EXISTS teacher_assignments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      teacher_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+      subject_id INTEGER NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+      academic_year_id INTEGER NOT NULL REFERENCES academic_years(id) ON DELETE CASCADE,
+      UNIQUE(school_id, teacher_user_id, class_id, subject_id, academic_year_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS parents (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      full_name TEXT NOT NULL,
+      email TEXT NOT NULL,
+      phone TEXT NOT NULL,
+      whatsapp_number TEXT DEFAULT '',
+      address TEXT DEFAULT '',
+      emergency_contact TEXT DEFAULT '',
+      email_opt_in INTEGER NOT NULL DEFAULT 1,
+      whatsapp_opt_in INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(school_id, user_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS admissions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      parent_id INTEGER NOT NULL REFERENCES parents(id) ON DELETE CASCADE,
+      application_number TEXT NOT NULL UNIQUE,
+      status TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN (
+        'DRAFT',
+        'SUBMITTED',
+        'UNDER_REVIEW',
+        'CORRECTION_REQUESTED',
+        'APPROVED',
+        'REJECTED',
+        'ENROLLED'
+      )),
+      student_full_name TEXT NOT NULL,
+      date_of_birth TEXT DEFAULT '',
+      gender TEXT DEFAULT '',
+      nationality TEXT DEFAULT '',
+      previous_school TEXT DEFAULT '',
+      previous_academic_year TEXT DEFAULT '',
+      previous_class TEXT DEFAULT '',
+      requested_class_id INTEGER REFERENCES classes(id) ON DELETE SET NULL,
+      parent_full_name TEXT NOT NULL,
+      telephone TEXT NOT NULL,
+      email TEXT NOT NULL,
+      residential_address TEXT DEFAULT '',
+      emergency_contact TEXT DEFAULT '',
+      rejection_reason TEXT DEFAULT '',
+      correction_note TEXT DEFAULT '',
+      reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      reviewed_at TEXT,
+      history_json TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS documents (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      admission_id INTEGER REFERENCES admissions(id) ON DELETE CASCADE,
+      student_id INTEGER,
+      owner_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      doc_type TEXT NOT NULL CHECK (doc_type IN (
+        'STUDENT_PHOTO',
+        'REPORT_CARD',
+        'BIRTH_CERTIFICATE',
+        'ADMISSION_EXTRA',
+        'PAYMENT_PROOF'
+      )),
+      original_filename TEXT NOT NULL,
+      stored_filename TEXT NOT NULL UNIQUE,
+      mime_type TEXT NOT NULL,
+      size_bytes INTEGER NOT NULL,
+      sha256 TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS ocr_extractions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+      admission_id INTEGER REFERENCES admissions(id) ON DELETE CASCADE,
+      student_id INTEGER,
+      provider TEXT NOT NULL DEFAULT 'gemini-4-hydrogen',
+      raw_json TEXT NOT NULL DEFAULT '{}',
+      extracted_student_name TEXT DEFAULT '',
+      extracted_academic_year TEXT DEFAULT '',
+      extracted_class TEXT DEFAULT '',
+      extracted_average REAL,
+      extracted_subjects_json TEXT NOT NULL DEFAULT '[]',
+      uncertain_flags_json TEXT NOT NULL DEFAULT '[]',
+      promotion_eligible INTEGER,
+      comparison_notes TEXT DEFAULT '',
+      verification_status TEXT NOT NULL DEFAULT 'PENDING_REVIEW' CHECK (verification_status IN (
+        'PENDING_REVIEW',
+        'VERIFIED',
+        'REJECTED',
+        'CLARIFICATION_REQUESTED'
+      )),
+      verified_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      verified_at TEXT,
+      corrected_json TEXT DEFAULT '{}',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS students (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      parent_id INTEGER NOT NULL REFERENCES parents(id) ON DELETE RESTRICT,
+      admission_id INTEGER REFERENCES admissions(id) ON DELETE SET NULL,
+      student_reg_no TEXT NOT NULL,
+      full_name TEXT NOT NULL,
+      date_of_birth TEXT DEFAULT '',
+      gender TEXT DEFAULT '',
+      nationality TEXT DEFAULT '',
+      class_id INTEGER REFERENCES classes(id) ON DELETE SET NULL,
+      academic_year_id INTEGER REFERENCES academic_years(id) ON DELETE SET NULL,
+      status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN (
+        'ACTIVE',
+        'PROMOTED',
+        'REPEATED',
+        'TRANSFERRED',
+        'GRADUATED'
+      )),
+      photo_document_id INTEGER REFERENCES documents(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(school_id, student_reg_no)
+    );
+
+    CREATE TABLE IF NOT EXISTS academic_results (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+      academic_year_id INTEGER NOT NULL REFERENCES academic_years(id) ON DELETE CASCADE,
+      class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+      subject_id INTEGER NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+      term TEXT NOT NULL,
+      ca_score REAL NOT NULL DEFAULT 0,
+      exam_score REAL NOT NULL DEFAULT 0,
+      total_score REAL NOT NULL DEFAULT 0,
+      grade_letter TEXT DEFAULT '',
+      remarks TEXT DEFAULT '',
+      is_published INTEGER NOT NULL DEFAULT 0,
+      recorded_by INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(school_id, student_id, academic_year_id, subject_id, term)
+    );
+
+    CREATE TABLE IF NOT EXISTS attendance (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+      class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+      academic_year_id INTEGER NOT NULL REFERENCES academic_years(id) ON DELETE CASCADE,
+      attendance_date TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('PRESENT', 'ABSENT', 'LATE', 'EXCUSED')),
+      note TEXT DEFAULT '',
+      recorded_by INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+      UNIQUE(school_id, student_id, attendance_date)
+    );
+
+    CREATE TABLE IF NOT EXISTS academic_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+      academic_year_id INTEGER NOT NULL REFERENCES academic_years(id) ON DELETE CASCADE,
+      from_class_id INTEGER REFERENCES classes(id) ON DELETE SET NULL,
+      to_class_id INTEGER REFERENCES classes(id) ON DELETE SET NULL,
+      action TEXT NOT NULL CHECK (action IN ('ENROLLED', 'PROMOTED', 'REPEATED', 'TRANSFERRED', 'GRADUATED')),
+      average_score REAL,
+      notes TEXT DEFAULT '',
+      recorded_by INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS fee_structures (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      academic_year_id INTEGER NOT NULL REFERENCES academic_years(id) ON DELETE CASCADE,
+      class_id INTEGER REFERENCES classes(id) ON DELETE CASCADE,
+      category TEXT NOT NULL DEFAULT 'TUITION',
+      title TEXT NOT NULL,
+      amount REAL NOT NULL CHECK (amount >= 0),
+      currency TEXT NOT NULL DEFAULT 'XAF',
+      due_date TEXT NOT NULL,
+      is_mandatory INTEGER NOT NULL DEFAULT 1
+    );
+
+    CREATE TABLE IF NOT EXISTS student_invoices (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+      academic_year_id INTEGER NOT NULL REFERENCES academic_years(id) ON DELETE CASCADE,
+      invoice_number TEXT NOT NULL UNIQUE,
+      title TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'TUITION',
+      total_amount REAL NOT NULL CHECK (total_amount >= 0),
+      confirmed_paid REAL NOT NULL DEFAULT 0 CHECK (confirmed_paid >= 0),
+      status TEXT NOT NULL DEFAULT 'UNPAID' CHECK (status IN ('UNPAID', 'PARTIALLY_PAID', 'PAID', 'CANCELLED')),
+      due_date TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS installment_policies (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      academic_year_id INTEGER NOT NULL REFERENCES academic_years(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      min_initial_payment_pct REAL NOT NULL DEFAULT 30,
+      num_installments INTEGER NOT NULL DEFAULT 3,
+      min_installment_amount REAL NOT NULL DEFAULT 10000,
+      max_period_days INTEGER NOT NULL DEFAULT 180,
+      grace_days INTEGER NOT NULL DEFAULT 5,
+      late_fee_policy TEXT DEFAULT 'Administrative follow-up after grace period.',
+      allow_custom_dates INTEGER NOT NULL DEFAULT 1,
+      reminder_days_json TEXT NOT NULL DEFAULT '[30,14,7,3,1,0,-1,-7]',
+      is_active INTEGER NOT NULL DEFAULT 1
+    );
+
+    CREATE TABLE IF NOT EXISTS installment_plans (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+      invoice_id INTEGER NOT NULL REFERENCES student_invoices(id) ON DELETE CASCADE,
+      policy_id INTEGER REFERENCES installment_policies(id) ON DELETE SET NULL,
+      total_amount REAL NOT NULL,
+      initial_payment REAL NOT NULL DEFAULT 0,
+      num_installments INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'PROPOSED' CHECK (status IN ('PROPOSED', 'APPROVED', 'ACTIVE', 'COMPLETED', 'REJECTED')),
+      approved_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      approved_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS installment_schedules (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      plan_id INTEGER NOT NULL REFERENCES installment_plans(id) ON DELETE CASCADE,
+      installment_number INTEGER NOT NULL,
+      amount_due REAL NOT NULL,
+      amount_paid REAL NOT NULL DEFAULT 0,
+      due_date TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'PARTIAL', 'PAID', 'OVERDUE', 'WAIVED')),
+      paid_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS school_payment_accounts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      method TEXT NOT NULL CHECK (method IN ('MTN_MOMO', 'ORANGE_MONEY')),
+      account_holder_name TEXT NOT NULL,
+      phone_number TEXT NOT NULL,
+      instructions TEXT NOT NULL DEFAULT '',
+      is_active INTEGER NOT NULL DEFAULT 0,
+      updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(school_id, method)
+    );
+
+    CREATE TABLE IF NOT EXISTS payment_submissions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+      invoice_id INTEGER NOT NULL REFERENCES student_invoices(id) ON DELETE CASCADE,
+      installment_schedule_id INTEGER REFERENCES installment_schedules(id) ON DELETE SET NULL,
+      parent_id INTEGER NOT NULL REFERENCES parents(id) ON DELETE RESTRICT,
+      submission_ref TEXT NOT NULL UNIQUE,
+      payment_method TEXT NOT NULL CHECK (payment_method IN ('MTN_MOMO', 'ORANGE_MONEY')),
+      amount_submitted REAL NOT NULL CHECK (amount_submitted > 0),
+      sender_number TEXT NOT NULL,
+      receiving_account_number TEXT NOT NULL,
+      transaction_ref TEXT NOT NULL,
+      transaction_date TEXT NOT NULL,
+      transaction_time TEXT DEFAULT '',
+      notes TEXT DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'PENDING_ADMINISTRATOR_VERIFICATION' CHECK (status IN (
+        'PENDING_ADMINISTRATOR_VERIFICATION',
+        'CONFIRMED',
+        'REJECTED',
+        'ADDITIONAL_EVIDENCE_REQUIRED',
+        'FLAGGED_INVESTIGATION'
+      )),
+      submitted_by INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS payment_proofs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      submission_id INTEGER NOT NULL REFERENCES payment_submissions(id) ON DELETE CASCADE,
+      document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+      original_filename TEXT NOT NULL,
+      stored_filename TEXT NOT NULL,
+      mime_type TEXT NOT NULL,
+      size_bytes INTEGER NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS payment_verifications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      submission_id INTEGER NOT NULL REFERENCES payment_submissions(id) ON DELETE CASCADE,
+      action TEXT NOT NULL CHECK (action IN ('CONFIRM', 'REJECT', 'REQUEST_EVIDENCE', 'FLAG')),
+      reason_or_note TEXT DEFAULT '',
+      confirmed_amount REAL,
+      verified_by INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+      verified_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS payment_transactions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      submission_id INTEGER NOT NULL UNIQUE REFERENCES payment_submissions(id) ON DELETE RESTRICT,
+      student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE RESTRICT,
+      transaction_ref TEXT NOT NULL,
+      payment_method TEXT NOT NULL CHECK (payment_method IN ('MTN_MOMO', 'ORANGE_MONEY')),
+      amount_confirmed REAL NOT NULL CHECK (amount_confirmed > 0),
+      currency TEXT NOT NULL DEFAULT 'XAF',
+      confirmed_by INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+      confirmed_at TEXT NOT NULL DEFAULT (datetime('now')),
+      status TEXT NOT NULL DEFAULT 'CONFIRMED' CHECK (status IN ('CONFIRMED', 'REVERSED', 'REFUNDED')),
+      UNIQUE(school_id, payment_method, transaction_ref)
+    );
+
+    CREATE TABLE IF NOT EXISTS payment_allocations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      transaction_id INTEGER NOT NULL REFERENCES payment_transactions(id) ON DELETE RESTRICT,
+      invoice_id INTEGER NOT NULL REFERENCES student_invoices(id) ON DELETE RESTRICT,
+      installment_schedule_id INTEGER REFERENCES installment_schedules(id) ON DELETE RESTRICT,
+      amount_allocated REAL NOT NULL CHECK (amount_allocated > 0),
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS financial_ledger (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE RESTRICT,
+      transaction_id INTEGER REFERENCES payment_transactions(id) ON DELETE RESTRICT,
+      entry_type TEXT NOT NULL CHECK (entry_type IN (
+        'INVOICE_DEBIT',
+        'CONFIRMED_PAYMENT_CREDIT',
+        'REVERSAL_DEBIT',
+        'REFUND_DEBIT'
+      )),
+      amount REAL NOT NULL,
+      previous_balance REAL NOT NULL,
+      new_balance REAL NOT NULL,
+      reference TEXT NOT NULL,
+      description TEXT NOT NULL,
+      created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS official_receipts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      transaction_id INTEGER NOT NULL UNIQUE REFERENCES payment_transactions(id) ON DELETE RESTRICT,
+      student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE RESTRICT,
+      receipt_number TEXT NOT NULL UNIQUE,
+      verification_code TEXT NOT NULL UNIQUE,
+      qr_payload TEXT NOT NULL,
+      amount REAL NOT NULL,
+      currency TEXT NOT NULL,
+      amount_in_words TEXT NOT NULL,
+      previous_balance REAL NOT NULL,
+      remaining_balance REAL NOT NULL,
+      language TEXT NOT NULL DEFAULT 'en',
+      status TEXT NOT NULL DEFAULT 'ISSUED' CHECK (status IN ('ISSUED', 'REVERSED', 'REFUNDED')),
+      pdf_stored_filename TEXT NOT NULL,
+      issued_by INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+      issued_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS receipt_verifications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      receipt_id INTEGER NOT NULL REFERENCES official_receipts(id) ON DELETE CASCADE,
+      verified_at TEXT NOT NULL DEFAULT (datetime('now')),
+      verifier_ip TEXT DEFAULT '',
+      result TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS refund_records (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      original_transaction_id INTEGER NOT NULL REFERENCES payment_transactions(id) ON DELETE RESTRICT,
+      original_receipt_id INTEGER NOT NULL REFERENCES official_receipts(id) ON DELETE RESTRICT,
+      amount REAL NOT NULL CHECK (amount > 0),
+      reason TEXT NOT NULL,
+      record_type TEXT NOT NULL CHECK (record_type IN ('REVERSAL', 'REFUND')),
+      processed_by INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+      processed_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS payment_audit_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER REFERENCES schools(id) ON DELETE CASCADE,
+      actor_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      entity_type TEXT NOT NULL,
+      entity_id TEXT NOT NULL,
+      action TEXT NOT NULL,
+      details_json TEXT NOT NULL DEFAULT '{}',
+      ip_address TEXT DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS notification_preferences (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      email_reminders INTEGER NOT NULL DEFAULT 1,
+      whatsapp_reminders INTEGER NOT NULL DEFAULT 1,
+      payment_alerts INTEGER NOT NULL DEFAULT 1,
+      academic_alerts INTEGER NOT NULL DEFAULT 1,
+      UNIQUE(school_id, user_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS scheduled_reminders (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      installment_schedule_id INTEGER NOT NULL REFERENCES installment_schedules(id) ON DELETE CASCADE,
+      student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+      parent_id INTEGER NOT NULL REFERENCES parents(id) ON DELETE CASCADE,
+      channel TEXT NOT NULL CHECK (channel IN ('EMAIL', 'WHATSAPP')),
+      trigger_type TEXT NOT NULL,
+      scheduled_for TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'SCHEDULED' CHECK (status IN ('SCHEDULED', 'SENT', 'FAILED', 'CANCELLED', 'AWAITING_CREDENTIALS')),
+      attempts INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT DEFAULT '',
+      sent_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(installment_schedule_id, channel, trigger_type)
+    );
+
+    CREATE TABLE IF NOT EXISTS email_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER REFERENCES schools(id) ON DELETE CASCADE,
+      recipient_email TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      category TEXT NOT NULL,
+      status TEXT NOT NULL,
+      provider_response TEXT DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS whatsapp_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER REFERENCES schools(id) ON DELETE CASCADE,
+      recipient_phone TEXT NOT NULL,
+      template_name TEXT NOT NULL,
+      category TEXT NOT NULL,
+      status TEXT NOT NULL,
+      provider_response TEXT DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS announcements (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      body TEXT NOT NULL,
+      is_public INTEGER NOT NULL DEFAULT 1,
+      created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS system_configurations (
+      key TEXT PRIMARY KEY,
+      value_json TEXT NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS education_systems (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      code TEXT NOT NULL CHECK (code IN ('ANGLOPHONE', 'FRANCOPHONE')),
+      name_en TEXT NOT NULL,
+      name_fr TEXT NOT NULL,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      UNIQUE(school_id, code)
+    );
+
+    CREATE TABLE IF NOT EXISTS education_pathways (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      system_code TEXT NOT NULL CHECK (system_code IN ('ANGLOPHONE', 'FRANCOPHONE')),
+      pathway_type TEXT NOT NULL CHECK (pathway_type IN ('GENERAL', 'TECHNICAL')),
+      code TEXT NOT NULL,
+      name_en TEXT NOT NULL,
+      name_fr TEXT NOT NULL,
+      description_en TEXT DEFAULT '',
+      description_fr TEXT DEFAULT '',
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(school_id, code)
+    );
+
+    CREATE TABLE IF NOT EXISTS school_fee_schedules (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      academic_year_id INTEGER NOT NULL REFERENCES academic_years(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      version INTEGER NOT NULL DEFAULT 1,
+      status TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'PUBLISHED', 'ARCHIVED')),
+      snapshot_json TEXT NOT NULL DEFAULT '{}',
+      notes TEXT DEFAULT '',
+      published_at TEXT,
+      published_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS student_fee_snapshots (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+      academic_year_id INTEGER NOT NULL REFERENCES academic_years(id) ON DELETE CASCADE,
+      class_id INTEGER REFERENCES classes(id) ON DELETE SET NULL,
+      education_system TEXT DEFAULT '',
+      pathway_type TEXT DEFAULT '',
+      student_category TEXT DEFAULT 'NEW',
+      fee_items_json TEXT NOT NULL DEFAULT '[]',
+      installment_policy_json TEXT DEFAULT '{}',
+      total_billed REAL NOT NULL DEFAULT 0,
+      created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS fee_discounts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      discount_type TEXT NOT NULL CHECK (discount_type IN ('SIBLING', 'SCHOLARSHIP', 'STAFF_CHILD', 'EXEMPTION', 'SPECIAL_ARRANGEMENT')),
+      value_type TEXT NOT NULL CHECK (value_type IN ('PERCENTAGE', 'FIXED')),
+      value_amount REAL NOT NULL CHECK (value_amount >= 0),
+      applies_to_category TEXT DEFAULT 'ALL',
+      description TEXT DEFAULT '',
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS fee_adjustments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+      invoice_id INTEGER NOT NULL REFERENCES student_invoices(id) ON DELETE CASCADE,
+      discount_id INTEGER REFERENCES fee_discounts(id) ON DELETE SET NULL,
+      adjustment_type TEXT NOT NULL CHECK (adjustment_type IN ('DISCOUNT', 'EXEMPTION', 'WAIVER', 'SURCHARGE', 'CORRECTION')),
+      amount_delta REAL NOT NULL,
+      previous_total REAL NOT NULL,
+      new_total REAL NOT NULL,
+      reason TEXT NOT NULL,
+      effective_date TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'APPROVED' CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED')),
+      requested_by INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+      approved_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      approved_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS school_branding_assets (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      asset_type TEXT NOT NULL CHECK (asset_type IN (
+        'MAIN_LOGO',
+        'ALT_LOGO',
+        'LIGHT_LOGO',
+        'DARK_LOGO',
+        'FAVICON',
+        'APP_ICON',
+        'STAMP',
+        'LETTERHEAD',
+        'BANNER'
+      )),
+      stored_filename TEXT NOT NULL UNIQUE,
+      original_filename TEXT NOT NULL,
+      mime_type TEXT NOT NULL,
+      size_bytes INTEGER NOT NULL,
+      sha256 TEXT NOT NULL,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      uploaded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS administrator_signatures (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      admin_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+      admin_full_name TEXT NOT NULL,
+      official_designation TEXT NOT NULL,
+      signature_mode TEXT NOT NULL CHECK (signature_mode IN ('UPLOAD', 'DRAWN')),
+      stored_filename TEXT NOT NULL UNIQUE,
+      mime_type TEXT NOT NULL,
+      sha256 TEXT NOT NULL,
+      stamp_asset_id INTEGER REFERENCES school_branding_assets(id) ON DELETE SET NULL,
+      version INTEGER NOT NULL DEFAULT 1,
+      signature_date TEXT NOT NULL,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      deactivated_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS receipt_signature_records (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      receipt_id INTEGER NOT NULL UNIQUE REFERENCES official_receipts(id) ON DELETE CASCADE,
+      transaction_id INTEGER NOT NULL REFERENCES payment_transactions(id) ON DELETE RESTRICT,
+      approving_admin_id INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+      approving_admin_name TEXT NOT NULL,
+      approving_admin_designation TEXT NOT NULL,
+      signature_config_id INTEGER REFERENCES administrator_signatures(id) ON DELETE RESTRICT,
+      signature_version INTEGER,
+      signature_snapshot_filename TEXT DEFAULT '',
+      stamp_snapshot_filename TEXT DEFAULT '',
+      document_sha256 TEXT NOT NULL,
+      verification_status TEXT NOT NULL DEFAULT 'VALID',
+      issued_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS school_public_pages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      slug TEXT NOT NULL,
+      page_type TEXT NOT NULL DEFAULT 'CUSTOM',
+      title_en TEXT NOT NULL,
+      title_fr TEXT DEFAULT '',
+      summary_en TEXT DEFAULT '',
+      summary_fr TEXT DEFAULT '',
+      body_en TEXT DEFAULT '',
+      body_fr TEXT DEFAULT '',
+      seo_title TEXT DEFAULT '',
+      seo_description TEXT DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'PUBLISHED' CHECK (status IN ('DRAFT', 'PUBLISHED', 'SCHEDULED', 'ARCHIVED')),
+      scheduled_at TEXT,
+      show_in_nav INTEGER NOT NULL DEFAULT 1,
+      show_in_footer INTEGER NOT NULL DEFAULT 1,
+      sort_order INTEGER NOT NULL DEFAULT 10,
+      updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(school_id, slug)
+    );
+
+    CREATE TABLE IF NOT EXISTS website_advertising_settings (
+      school_id INTEGER PRIMARY KEY REFERENCES schools(id) ON DELETE CASCADE,
+      adsense_publisher_id TEXT DEFAULT '',
+      auto_ads_enabled INTEGER NOT NULL DEFAULT 0,
+      ads_enabled INTEGER NOT NULL DEFAULT 0,
+      ad_units_json TEXT NOT NULL DEFAULT '{}',
+      placements_json TEXT NOT NULL DEFAULT '{"header":false,"sidebar":true,"in_content":false,"footer":false}',
+      show_desktop INTEGER NOT NULL DEFAULT 1,
+      show_mobile INTEGER NOT NULL DEFAULT 1,
+      ads_txt_content TEXT DEFAULT '',
+      cookie_consent_enabled INTEGER NOT NULL DEFAULT 1,
+      updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS technical_trades (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      system_code TEXT NOT NULL CHECK (system_code IN ('ANGLOPHONE', 'FRANCOPHONE')),
+      code TEXT NOT NULL,
+      name_en TEXT NOT NULL,
+      name_fr TEXT NOT NULL,
+      description_en TEXT DEFAULT '',
+      description_fr TEXT DEFAULT '',
+      practical_focus TEXT DEFAULT '',
+      exam_board TEXT DEFAULT '',
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(school_id, system_code, code)
+    );
+
+    CREATE TABLE IF NOT EXISTS education_streams (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      system_code TEXT NOT NULL CHECK (system_code IN ('ANGLOPHONE', 'FRANCOPHONE')),
+      pathway_type TEXT NOT NULL DEFAULT 'GENERAL' CHECK (pathway_type IN ('GENERAL', 'TECHNICAL')),
+      stream_category TEXT NOT NULL DEFAULT 'STREAM' CHECK (stream_category IN ('STREAM', 'SERIES')),
+      code TEXT NOT NULL,
+      name_en TEXT NOT NULL,
+      name_fr TEXT NOT NULL,
+      description_en TEXT DEFAULT '',
+      description_fr TEXT DEFAULT '',
+      min_electives INTEGER NOT NULL DEFAULT 0,
+      max_electives INTEGER NOT NULL DEFAULT 4,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(school_id, system_code, code)
+    );
+
+    CREATE TABLE IF NOT EXISTS curriculum_versions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      academic_year_id INTEGER NOT NULL REFERENCES academic_years(id) ON DELETE CASCADE,
+      version INTEGER NOT NULL DEFAULT 1,
+      title TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'PUBLISHED', 'ARCHIVED')),
+      copied_from_version_id INTEGER REFERENCES curriculum_versions(id) ON DELETE SET NULL,
+      notes TEXT DEFAULT '',
+      published_at TEXT,
+      published_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS subject_elective_groups (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      academic_year_id INTEGER NOT NULL REFERENCES academic_years(id) ON DELETE CASCADE,
+      education_system TEXT DEFAULT 'ANGLOPHONE',
+      trade_id INTEGER REFERENCES technical_trades(id) ON DELETE CASCADE,
+      stream_id INTEGER REFERENCES education_streams(id) ON DELETE CASCADE,
+      class_id INTEGER REFERENCES classes(id) ON DELETE CASCADE,
+      name_en TEXT NOT NULL,
+      name_fr TEXT DEFAULT '',
+      min_select INTEGER NOT NULL DEFAULT 0,
+      max_select INTEGER NOT NULL DEFAULT 1,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS class_subject_assignments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      academic_year_id INTEGER NOT NULL REFERENCES academic_years(id) ON DELETE CASCADE,
+      curriculum_version_id INTEGER REFERENCES curriculum_versions(id) ON DELETE SET NULL,
+      education_system TEXT DEFAULT 'ANGLOPHONE',
+      pathway_type TEXT DEFAULT 'GENERAL',
+      trade_id INTEGER REFERENCES technical_trades(id) ON DELETE CASCADE,
+      stream_id INTEGER REFERENCES education_streams(id) ON DELETE CASCADE,
+      class_id INTEGER REFERENCES classes(id) ON DELETE CASCADE,
+      subject_id INTEGER NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+      is_compulsory INTEGER NOT NULL DEFAULT 1,
+      elective_group_id INTEGER REFERENCES subject_elective_groups(id) ON DELETE SET NULL,
+      prerequisite_subject_id INTEGER REFERENCES subjects(id) ON DELETE SET NULL,
+      coefficient REAL NOT NULL DEFAULT 1.0,
+      credit_hours REAL NOT NULL DEFAULT 2.0,
+      ca_weight_pct REAL NOT NULL DEFAULT 30.0,
+      practical_weight_pct REAL NOT NULL DEFAULT 0.0,
+      exam_weight_pct REAL NOT NULL DEFAULT 70.0,
+      max_score REAL NOT NULL DEFAULT 20.0,
+      passing_mark REAL NOT NULL DEFAULT 10.0,
+      has_practical INTEGER NOT NULL DEFAULT 0,
+      exam_format TEXT DEFAULT 'WRITTEN',
+      assessment_title TEXT DEFAULT '',
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS student_subject_enrolments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+      academic_year_id INTEGER NOT NULL REFERENCES academic_years(id) ON DELETE CASCADE,
+      class_id INTEGER REFERENCES classes(id) ON DELETE SET NULL,
+      subject_id INTEGER NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+      assignment_id INTEGER REFERENCES class_subject_assignments(id) ON DELETE SET NULL,
+      curriculum_version_id INTEGER REFERENCES curriculum_versions(id) ON DELETE SET NULL,
+      enrolment_type TEXT NOT NULL DEFAULT 'COMPULSORY' CHECK (enrolment_type IN ('COMPULSORY', 'ELECTIVE')),
+      subject_name_snapshot TEXT DEFAULT '',
+      subject_code_snapshot TEXT DEFAULT '',
+      coefficient_snapshot REAL NOT NULL DEFAULT 1.0,
+      ca_weight_pct REAL NOT NULL DEFAULT 30.0,
+      practical_weight_pct REAL NOT NULL DEFAULT 0.0,
+      exam_weight_pct REAL NOT NULL DEFAULT 70.0,
+      has_practical INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'DROPPED', 'COMPLETED')),
+      enrolled_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(school_id, student_id, academic_year_id, subject_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS practical_assessments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+      academic_year_id INTEGER NOT NULL REFERENCES academic_years(id) ON DELETE CASCADE,
+      class_id INTEGER REFERENCES classes(id) ON DELETE SET NULL,
+      subject_id INTEGER NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+      term TEXT NOT NULL,
+      assessment_title TEXT NOT NULL,
+      max_score REAL NOT NULL DEFAULT 20.0,
+      score REAL NOT NULL DEFAULT 0.0,
+      remarks TEXT DEFAULT '',
+      assessed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      assessed_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS report_card_records (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+      academic_year_id INTEGER NOT NULL REFERENCES academic_years(id) ON DELETE CASCADE,
+      class_id INTEGER REFERENCES classes(id) ON DELETE SET NULL,
+      term TEXT NOT NULL,
+      verification_code TEXT NOT NULL UNIQUE,
+      qr_payload TEXT NOT NULL,
+      snapshot_json TEXT NOT NULL,
+      snapshot_hash TEXT NOT NULL,
+      document_sha256 TEXT DEFAULT '',
+      weighted_average REAL NOT NULL DEFAULT 0,
+      total_coefficient REAL NOT NULL DEFAULT 0,
+      subject_count INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'VALID' CHECK (status IN ('VALID', 'REVOKED')),
+      revoked_reason TEXT DEFAULT '',
+      issued_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      issued_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(school_id, student_id, academic_year_id, term)
+    );
+
+    CREATE TABLE IF NOT EXISTS report_card_scanner_configs (
+      school_id INTEGER PRIMARY KEY REFERENCES schools(id) ON DELETE CASCADE,
+      scanner_enabled INTEGER NOT NULL DEFAULT 1,
+      allow_public_qr_verification INTEGER NOT NULL DEFAULT 1,
+      require_verification_code_for_internal INTEGER NOT NULL DEFAULT 1,
+      check_arithmetic_consistency INTEGER NOT NULL DEFAULT 1,
+      detect_visual_tampering INTEGER NOT NULL DEFAULT 1,
+      require_stamp_and_signature INTEGER NOT NULL DEFAULT 1,
+      detect_duplicate_file_hash INTEGER NOT NULL DEFAULT 1,
+      strict_student_name_match INTEGER NOT NULL DEFAULT 1,
+      max_subject_score REAL NOT NULL DEFAULT 20.0,
+      min_passing_average REAL NOT NULL DEFAULT 10.0,
+      average_tolerance REAL NOT NULL DEFAULT 0.35,
+      auto_authentic_threshold INTEGER NOT NULL DEFAULT 80,
+      fraud_flag_threshold INTEGER NOT NULL DEFAULT 50,
+      issuer_declaration TEXT DEFAULT 'Issued officially by the School Administration. Verify authenticity via the printed QR code or verification portal.',
+      updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS report_card_scans (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      scanned_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      admission_id INTEGER REFERENCES admissions(id) ON DELETE SET NULL,
+      student_id INTEGER REFERENCES students(id) ON DELETE SET NULL,
+      matched_record_id INTEGER REFERENCES report_card_records(id) ON DELETE SET NULL,
+      scan_source TEXT NOT NULL DEFAULT 'UPLOAD' CHECK (scan_source IN ('UPLOAD', 'CAMERA', 'QR_CODE', 'ADMISSION_DOC')),
+      original_filename TEXT DEFAULT '',
+      stored_filename TEXT DEFAULT '',
+      file_sha256 TEXT DEFAULT '',
+      entered_verification_code TEXT DEFAULT '',
+      extracted_verification_code TEXT DEFAULT '',
+      extracted_student_name TEXT DEFAULT '',
+      extracted_school_name TEXT DEFAULT '',
+      extracted_academic_year TEXT DEFAULT '',
+      extracted_term TEXT DEFAULT '',
+      extracted_class_level TEXT DEFAULT '',
+      claimed_average REAL,
+      recomputed_average REAL,
+      extracted_subjects_json TEXT DEFAULT '[]',
+      checks_json TEXT DEFAULT '[]',
+      fraud_flags_json TEXT DEFAULT '[]',
+      trust_score INTEGER NOT NULL DEFAULT 0,
+      verdict TEXT NOT NULL CHECK (verdict IN ('AUTHENTIC', 'SUSPICIOUS_REVIEW', 'FRAUD_DETECTED', 'UNVERIFIED_EXTERNAL')),
+      review_status TEXT NOT NULL DEFAULT 'PENDING' CHECK (review_status IN ('PENDING', 'CONFIRMED_LEGITIMATE', 'CONFIRMED_FRAUD')),
+      review_notes TEXT DEFAULT '',
+      reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      reviewed_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_students_school ON students(school_id);
+    CREATE INDEX IF NOT EXISTS idx_admissions_school ON admissions(school_id, status);
+    CREATE INDEX IF NOT EXISTS idx_submissions_school_status ON payment_submissions(school_id, status);
+    CREATE INDEX IF NOT EXISTS idx_invoices_student ON student_invoices(school_id, student_id);
+    CREATE INDEX IF NOT EXISTS idx_reminders_due ON scheduled_reminders(status, scheduled_for);
+    CREATE INDEX IF NOT EXISTS idx_pathways_school ON education_pathways(school_id, system_code);
+    CREATE INDEX IF NOT EXISTS idx_fee_snapshots_student ON student_fee_snapshots(school_id, student_id);
+    CREATE INDEX IF NOT EXISTS idx_branding_school ON school_branding_assets(school_id, asset_type, is_active);
+    CREATE INDEX IF NOT EXISTS idx_pages_school ON school_public_pages(school_id, status, sort_order);
+    CREATE INDEX IF NOT EXISTS idx_trades_school ON technical_trades(school_id, system_code, is_active);
+    CREATE INDEX IF NOT EXISTS idx_streams_school ON education_streams(school_id, system_code, stream_category, is_active);
+    CREATE INDEX IF NOT EXISTS idx_curr_assign_school ON class_subject_assignments(school_id, academic_year_id, trade_id, stream_id, class_id);
+    CREATE INDEX IF NOT EXISTS idx_stu_subj_enrol ON student_subject_enrolments(school_id, student_id, academic_year_id);
+    CREATE INDEX IF NOT EXISTS idx_rc_records_code ON report_card_records(school_id, verification_code);
+    CREATE INDEX IF NOT EXISTS idx_rc_scans_school ON report_card_scans(school_id, created_at DESC);
+  `);
+
+  // Safe incremental column extensions on existing tables (zero data loss)
+  ensureColumn('schools', 'short_name', "TEXT DEFAULT ''");
+  ensureColumn('schools', 'legal_name', "TEXT DEFAULT ''");
+  ensureColumn('schools', 'school_type', "TEXT DEFAULT 'Comprehensive'");
+  ensureColumn('schools', 'education_systems_json', `TEXT DEFAULT '["ANGLOPHONE","FRANCOPHONE"]'`);
+  ensureColumn('schools', 'education_pathways_json', `TEXT DEFAULT '["GENERAL","TECHNICAL"]'`);
+  ensureColumn('schools', 'authorization_ref', "TEXT DEFAULT ''");
+  ensureColumn('schools', 'postal_address', "TEXT DEFAULT ''");
+  ensureColumn('schools', 'division', "TEXT DEFAULT ''");
+  ensureColumn('schools', 'gps_location', "TEXT DEFAULT ''");
+  ensureColumn('schools', 'secondary_phone', "TEXT DEFAULT ''");
+  ensureColumn('schools', 'whatsapp_contact', "TEXT DEFAULT ''");
+  ensureColumn('schools', 'admissions_email', "TEXT DEFAULT ''");
+  ensureColumn('schools', 'finance_email', "TEXT DEFAULT ''");
+  ensureColumn('schools', 'admin_email', "TEXT DEFAULT ''");
+  ensureColumn('schools', 'social_links_json', "TEXT DEFAULT '{}'");
+  ensureColumn('schools', 'opening_hours', "TEXT DEFAULT ''");
+  ensureColumn('schools', 'default_language', "TEXT DEFAULT 'en'");
+  ensureColumn('schools', 'available_languages_json', `TEXT DEFAULT '["en","fr"]'`);
+  ensureColumn('schools', 'copyright_text', "TEXT DEFAULT ''");
+  ensureColumn('schools', 'copyright_year_auto', 'INTEGER NOT NULL DEFAULT 1');
+  ensureColumn('schools', 'footer_description', "TEXT DEFAULT ''");
+  ensureColumn('schools', 'quick_links_json', "TEXT DEFAULT '[]'");
+  ensureColumn('schools', 'main_nav_json', "TEXT DEFAULT '[]'");
+  ensureColumn('schools', 'footer_nav_json', "TEXT DEFAULT '[]'");
+  ensureColumn('schools', 'emergency_contact_info', "TEXT DEFAULT ''");
+  ensureColumn('schools', 'favicon_url', "TEXT DEFAULT ''");
+
+  ensureColumn('classes', 'education_system', "TEXT DEFAULT 'ANGLOPHONE'");
+  ensureColumn('classes', 'pathway_type', "TEXT DEFAULT 'GENERAL'");
+  ensureColumn('classes', 'pathway_id', 'INTEGER REFERENCES education_pathways(id) ON DELETE SET NULL');
+  ensureColumn('classes', 'trade_id', 'INTEGER REFERENCES technical_trades(id) ON DELETE SET NULL');
+  ensureColumn('classes', 'stream_id', 'INTEGER REFERENCES education_streams(id) ON DELETE SET NULL');
+  ensureColumn('classes', 'level_code', "TEXT DEFAULT ''");
+  ensureColumn('classes', 'name_en', "TEXT DEFAULT ''");
+  ensureColumn('classes', 'name_fr', "TEXT DEFAULT ''");
+  ensureColumn('classes', 'stream', "TEXT DEFAULT ''");
+  ensureColumn('classes', 'capacity', 'INTEGER NOT NULL DEFAULT 60');
+  ensureColumn('classes', 'department', "TEXT DEFAULT ''");
+  ensureColumn('classes', 'class_teacher_user_id', 'INTEGER REFERENCES users(id) ON DELETE SET NULL');
+  ensureColumn('classes', 'exam_category', "TEXT DEFAULT ''");
+  ensureColumn('classes', 'next_class_id', 'INTEGER');
+  ensureColumn('classes', 'admission_eligible', 'INTEGER NOT NULL DEFAULT 1');
+  ensureColumn('classes', 'is_active', 'INTEGER NOT NULL DEFAULT 1');
+
+  ensureColumn('subjects', 'name_en', "TEXT DEFAULT ''");
+  ensureColumn('subjects', 'name_fr', "TEXT DEFAULT ''");
+  ensureColumn('subjects', 'description_en', "TEXT DEFAULT ''");
+  ensureColumn('subjects', 'description_fr', "TEXT DEFAULT ''");
+  ensureColumn('subjects', 'subject_type', "TEXT DEFAULT 'CORE'");
+  ensureColumn('subjects', 'department', "TEXT DEFAULT ''");
+  ensureColumn('subjects', 'default_has_practical', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('subjects', 'is_active', 'INTEGER NOT NULL DEFAULT 1');
+
+  ensureColumn('teacher_assignments', 'trade_id', 'INTEGER REFERENCES technical_trades(id) ON DELETE SET NULL');
+  ensureColumn('teacher_assignments', 'stream_id', 'INTEGER REFERENCES education_streams(id) ON DELETE SET NULL');
+  ensureColumn('teacher_assignments', 'is_active', 'INTEGER NOT NULL DEFAULT 1');
+
+  ensureColumn('fee_structures', 'education_system', "TEXT DEFAULT ''");
+  ensureColumn('fee_structures', 'pathway_type', "TEXT DEFAULT ''");
+  ensureColumn('fee_structures', 'pathway_id', 'INTEGER REFERENCES education_pathways(id) ON DELETE SET NULL');
+  ensureColumn('fee_structures', 'trade_id', 'INTEGER REFERENCES technical_trades(id) ON DELETE SET NULL');
+  ensureColumn('fee_structures', 'stream_id', 'INTEGER REFERENCES education_streams(id) ON DELETE SET NULL');
+  ensureColumn('fee_structures', 'class_ids_json', "TEXT DEFAULT '[]'");
+  ensureColumn('fee_structures', 'description', "TEXT DEFAULT ''");
+  ensureColumn('fee_structures', 'student_category', "TEXT DEFAULT 'ALL'");
+  ensureColumn('fee_structures', 'effective_start_date', "TEXT DEFAULT ''");
+  ensureColumn('fee_structures', 'expiry_date', "TEXT DEFAULT ''");
+  ensureColumn('fee_structures', 'is_active', 'INTEGER NOT NULL DEFAULT 1');
+  ensureColumn('fee_structures', 'schedule_id', 'INTEGER REFERENCES school_fee_schedules(id) ON DELETE SET NULL');
+  ensureColumn('fee_structures', 'created_by', 'INTEGER REFERENCES users(id) ON DELETE SET NULL');
+  ensureColumn('fee_structures', 'updated_by', 'INTEGER REFERENCES users(id) ON DELETE SET NULL');
+  ensureColumn('fee_structures', 'updated_at', "TEXT DEFAULT ''");
+
+  ensureColumn('installment_policies', 'class_id', 'INTEGER REFERENCES classes(id) ON DELETE SET NULL');
+  ensureColumn('installment_policies', 'education_system', "TEXT DEFAULT ''");
+  ensureColumn('installment_policies', 'pathway_type', "TEXT DEFAULT ''");
+  ensureColumn('installment_policies', 'first_installment_amount', 'REAL');
+  ensureColumn('installment_policies', 'subsequent_installment_amounts_json', "TEXT DEFAULT '[]'");
+  ensureColumn('installment_policies', 'installment_percentages_json', "TEXT DEFAULT '[]'");
+  ensureColumn('installment_policies', 'payment_deadlines_json', "TEXT DEFAULT '[]'");
+  ensureColumn('installment_policies', 'allow_partial_payments', 'INTEGER NOT NULL DEFAULT 1');
+  ensureColumn('installment_policies', 'registration_paid_separately', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('installment_policies', 'admission_conditional_on_payment', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('installment_policies', 'updated_at', "TEXT DEFAULT ''");
+
+  ensureColumn('admissions', 'education_system', "TEXT DEFAULT ''");
+  ensureColumn('admissions', 'pathway_type', "TEXT DEFAULT ''");
+  ensureColumn('admissions', 'trade_id', 'INTEGER REFERENCES technical_trades(id) ON DELETE SET NULL');
+  ensureColumn('admissions', 'stream_id', 'INTEGER REFERENCES education_streams(id) ON DELETE SET NULL');
+  ensureColumn('admissions', 'student_category', "TEXT DEFAULT 'NEW'");
+  ensureColumn('admissions', 'selected_elective_ids_json', "TEXT DEFAULT '[]'");
+
+  ensureColumn('students', 'student_category', "TEXT DEFAULT 'NEW'");
+  ensureColumn('students', 'education_system', "TEXT DEFAULT ''");
+  ensureColumn('students', 'pathway_type', "TEXT DEFAULT ''");
+  ensureColumn('students', 'trade_id', 'INTEGER REFERENCES technical_trades(id) ON DELETE SET NULL');
+  ensureColumn('students', 'stream_id', 'INTEGER REFERENCES education_streams(id) ON DELETE SET NULL');
+  ensureColumn('students', 'curriculum_version_id', 'INTEGER REFERENCES curriculum_versions(id) ON DELETE SET NULL');
+
+  ensureColumn('student_fee_snapshots', 'trade_id', 'INTEGER REFERENCES technical_trades(id) ON DELETE SET NULL');
+  ensureColumn('student_fee_snapshots', 'stream_id', 'INTEGER REFERENCES education_streams(id) ON DELETE SET NULL');
+
+  ensureColumn('academic_results', 'practical_score', 'REAL NOT NULL DEFAULT 0');
+  ensureColumn('academic_results', 'coefficient_snapshot', 'REAL NOT NULL DEFAULT 1.0');
+  ensureColumn('academic_results', 'weighted_score', 'REAL NOT NULL DEFAULT 0');
+  ensureColumn('academic_results', 'curriculum_version_id', 'INTEGER REFERENCES curriculum_versions(id) ON DELETE SET NULL');
+  ensureColumn('academic_results', 'subject_name_snapshot', "TEXT DEFAULT ''");
+  ensureColumn('academic_results', 'ca_weight_pct', 'REAL NOT NULL DEFAULT 30.0');
+  ensureColumn('academic_results', 'practical_weight_pct', 'REAL NOT NULL DEFAULT 0.0');
+  ensureColumn('academic_results', 'exam_weight_pct', 'REAL NOT NULL DEFAULT 70.0');
+  ensureColumn('academic_results', 'exam_format', "TEXT DEFAULT 'WRITTEN'");
+
+  ensureColumn('official_receipts', 'signature_record_id', 'INTEGER');
+  ensureColumn('official_receipts', 'approving_admin_id', 'INTEGER');
+  ensureColumn('official_receipts', 'approving_admin_name', "TEXT DEFAULT ''");
+  ensureColumn('official_receipts', 'approving_admin_designation', "TEXT DEFAULT ''");
+  ensureColumn('official_receipts', 'document_sha256', "TEXT DEFAULT ''");
+  ensureColumn('official_receipts', 'signature_config_version', 'INTEGER DEFAULT 1');
+
+  // Non-destructive migration version ledger (never truncates or resets existing tables)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      version TEXT PRIMARY KEY,
+      description TEXT NOT NULL,
+      applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `);
+  const recordMigration = db.prepare(
+    `INSERT OR IGNORE INTO schema_migrations (version, description) VALUES (?, ?)`
+  );
+  recordMigration.run(
+    '001_core_multi_tenant_schema',
+    'Core schools, users, admissions, invoices, installments, Mobile Money verification, receipts, and reminders'
+  );
+  recordMigration.run(
+    '002_expanded_academics_fees_branding_scanner',
+    'Bilingual Anglophone/Francophone pathways, trades, streams, curriculum, fee snapshots, signatures, branding, public CMS, and anti-fraud report card scanner'
+  );
+}
+
+export function logAudit(params: {
+  schoolId: number | null;
+  actorUserId: number | null;
+  entityType: string;
+  entityId: string | number;
+  action: string;
+  details?: Record<string, unknown>;
+  ipAddress?: string;
+}): void {
+  db.prepare(
+    `INSERT INTO payment_audit_logs (school_id, actor_user_id, entity_type, entity_id, action, details_json, ip_address)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    params.schoolId,
+    params.actorUserId,
+    params.entityType,
+    String(params.entityId),
+    params.action,
+    JSON.stringify(params.details ?? {}),
+    params.ipAddress ?? ''
+  );
+}

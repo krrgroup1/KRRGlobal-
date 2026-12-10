@@ -1,0 +1,23 @@
+{
+  "name": "krr-global/school-platform",
+  "description": "KRR GLOBAL — Universal Multi-School Registration, Academic Management, Mobile Money Verification & Official Receipt PHP Core",
+  "type": "project",
+  "require": {
+    "php": ">=8.2",
+    "ext-pdo": "*",
+    "ext-json": "*",
+    "ext-mbstring": "*",
+    "ext-openssl": "*",
+    "ext-fileinfo": "*"
+  },
+  "suggest": {
+    "dompdf/dompdf": "Server-side A4 PDF receipt rendering",
+    "chillerlan/php-qrcode": "QR code generation for receipt verification",
+    "phpmailer/phpmailer": "SMTP email delivery"
+  },
+  "autoload": {
+    "psr-4": {
+      "KrrGlobal\\": "src/"
+    }
+  }
+}

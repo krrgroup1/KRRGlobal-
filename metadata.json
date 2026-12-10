@@ -1,0 +1,6 @@
+{
+  "name": "KRR GLOBAL",
+  "description": "Universal multi-school registration, academic management, local Mobile Money verification, installment tracking, and official PDF receipt platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

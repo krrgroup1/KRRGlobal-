@@ -1,0 +1,27 @@
+name: KRR GLOBAL CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+      - name: Run automated acceptance tests
+        run: npx tsx tests/acceptance.ts
+      - name: Setup PHP 8.2 for syntax checks
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+      - name: Lint PHP core files
+        run: find php-core -name "*.php" -print0 | xargs -0 -n1 php -l

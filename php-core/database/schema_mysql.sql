@@ -1,0 +1,348 @@
+-- KRR GLOBAL MySQL 8 / MariaDB 10.6+ Normalized Multi-Tenant Schema
+SET NAMES utf8mb4;
+SET FOREIGN_KEY_CHECKS = 1;
+
+CREATE TABLE IF NOT EXISTS schools (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  slug VARCHAR(80) NOT NULL UNIQUE,
+  name VARCHAR(200) NOT NULL,
+  slogan VARCHAR(255) DEFAULT '',
+  logo_url VARCHAR(255) DEFAULT '',
+  country VARCHAR(10) NOT NULL DEFAULT 'CM',
+  currency VARCHAR(10) NOT NULL DEFAULT 'XAF',
+  timezone VARCHAR(64) NOT NULL DEFAULT 'Africa/Douala',
+  address TEXT,
+  city VARCHAR(120) DEFAULT '',
+  region VARCHAR(120) DEFAULT '',
+  phone VARCHAR(64) DEFAULT '',
+  email VARCHAR(160) DEFAULT '',
+  website VARCHAR(200) DEFAULT '',
+  registration_number VARCHAR(120) DEFAULT '',
+  tax_id VARCHAR(120) DEFAULT '',
+  receipt_declaration TEXT,
+  authorized_signatory_name VARCHAR(160) DEFAULT '',
+  authorized_signatory_title VARCHAR(120) DEFAULT 'School Bursar',
+  white_label_footer TINYINT(1) NOT NULL DEFAULT 1,
+  seo_title VARCHAR(200) DEFAULT '',
+  seo_description TEXT,
+  subscription_plan VARCHAR(64) NOT NULL DEFAULT 'STANDARD',
+  subscription_status VARCHAR(32) NOT NULL DEFAULT 'ACTIVE',
+  is_active TINYINT(1) NOT NULL DEFAULT 1,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS users (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  school_id BIGINT UNSIGNED NULL,
+  full_name VARCHAR(180) NOT NULL,
+  email VARCHAR(180) NOT NULL UNIQUE,
+  phone VARCHAR(64) DEFAULT '',
+  password_hash VARCHAR(255) NOT NULL,
+  role ENUM('platform_super_admin','school_owner','principal','bursar','accountant','admissions_officer','teacher','parent','student') NOT NULL,
+  language ENUM('en','fr') NOT NULL DEFAULT 'en',
+  is_active TINYINT(1) NOT NULL DEFAULT 1,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_users_school FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS school_payment_accounts (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  school_id BIGINT UNSIGNED NOT NULL,
+  method ENUM('MTN_MOMO','ORANGE_MONEY') NOT NULL,
+  account_holder_name VARCHAR(180) NOT NULL,
+  phone_number VARCHAR(64) NOT NULL,
+  instructions TEXT NOT NULL,
+  is_active TINYINT(1) NOT NULL DEFAULT 0,
+  updated_by BIGINT UNSIGNED NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_school_method (school_id, method),
+  CONSTRAINT fk_spa_school FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS academic_years (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  school_id BIGINT UNSIGNED NOT NULL,
+  name VARCHAR(40) NOT NULL,
+  start_date DATE NOT NULL,
+  end_date DATE NOT NULL,
+  is_current TINYINT(1) NOT NULL DEFAULT 0,
+  UNIQUE KEY uq_year (school_id, name),
+  CONSTRAINT fk_ay_school FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS classes (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  school_id BIGINT UNSIGNED NOT NULL,
+  academic_year_id BIGINT UNSIGNED NOT NULL,
+  name VARCHAR(120) NOT NULL,
+  section VARCHAR(100) DEFAULT 'General',
+  level_order INT NOT NULL DEFAULT 1,
+  min_promotion_average DECIMAL(5,2) NOT NULL DEFAULT 10.00,
+  CONSTRAINT fk_cls_school FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE,
+  CONSTRAINT fk_cls_ay FOREIGN KEY (academic_year_id) REFERENCES academic_years(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS parents (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  school_id BIGINT UNSIGNED NOT NULL,
+  user_id BIGINT UNSIGNED NOT NULL,
+  full_name VARCHAR(180) NOT NULL,
+  email VARCHAR(180) NOT NULL,
+  phone VARCHAR(64) NOT NULL,
+  whatsapp_number VARCHAR(64) DEFAULT '',
+  address TEXT,
+  emergency_contact VARCHAR(180) DEFAULT '',
+  email_opt_in TINYINT(1) NOT NULL DEFAULT 1,
+  whatsapp_opt_in TINYINT(1) NOT NULL DEFAULT 1,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_parent_user (school_id, user_id),
+  CONSTRAINT fk_par_school FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE,
+  CONSTRAINT fk_par_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS admissions (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  school_id BIGINT UNSIGNED NOT NULL,
+  parent_id BIGINT UNSIGNED NOT NULL,
+  application_number VARCHAR(64) NOT NULL UNIQUE,
+  status ENUM('DRAFT','SUBMITTED','UNDER_REVIEW','CORRECTION_REQUESTED','APPROVED','REJECTED','ENROLLED') NOT NULL DEFAULT 'DRAFT',
+  student_full_name VARCHAR(180) NOT NULL,
+  date_of_birth DATE NULL,
+  gender VARCHAR(32) DEFAULT '',
+  nationality VARCHAR(80) DEFAULT '',
+  previous_school VARCHAR(180) DEFAULT '',
+  previous_academic_year VARCHAR(40) DEFAULT '',
+  previous_class VARCHAR(80) DEFAULT '',
+  requested_class_id BIGINT UNSIGNED NULL,
+  rejection_reason TEXT,
+  correction_note TEXT,
+  history_json JSON NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT fk_adm_school FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE,
+  CONSTRAINT fk_adm_parent FOREIGN KEY (parent_id) REFERENCES parents(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS students (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  school_id BIGINT UNSIGNED NOT NULL,
+  parent_id BIGINT UNSIGNED NOT NULL,
+  admission_id BIGINT UNSIGNED NULL,
+  student_reg_no VARCHAR(64) NOT NULL,
+  full_name VARCHAR(180) NOT NULL,
+  class_id BIGINT UNSIGNED NULL,
+  academic_year_id BIGINT UNSIGNED NULL,
+  status ENUM('ACTIVE','PROMOTED','REPEATED','TRANSFERRED','GRADUATED') NOT NULL DEFAULT 'ACTIVE',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_reg_no (school_id, student_reg_no),
+  CONSTRAINT fk_st_school FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE,
+  CONSTRAINT fk_st_parent FOREIGN KEY (parent_id) REFERENCES parents(id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS student_invoices (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  school_id BIGINT UNSIGNED NOT NULL,
+  student_id BIGINT UNSIGNED NOT NULL,
+  academic_year_id BIGINT UNSIGNED NOT NULL,
+  invoice_number VARCHAR(80) NOT NULL UNIQUE,
+  title VARCHAR(180) NOT NULL,
+  category VARCHAR(64) NOT NULL DEFAULT 'TUITION',
+  total_amount DECIMAL(14,2) NOT NULL,
+  confirmed_paid DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+  status ENUM('UNPAID','PARTIALLY_PAID','PAID','CANCELLED') NOT NULL DEFAULT 'UNPAID',
+  due_date DATE NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_inv_school FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE,
+  CONSTRAINT fk_inv_student FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS installment_plans (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  school_id BIGINT UNSIGNED NOT NULL,
+  student_id BIGINT UNSIGNED NOT NULL,
+  invoice_id BIGINT UNSIGNED NOT NULL,
+  total_amount DECIMAL(14,2) NOT NULL,
+  initial_payment DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+  num_installments INT NOT NULL,
+  status ENUM('PROPOSED','APPROVED','ACTIVE','COMPLETED','REJECTED') NOT NULL DEFAULT 'PROPOSED',
+  approved_by BIGINT UNSIGNED NULL,
+  approved_at DATETIME NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_ip_school FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE,
+  CONSTRAINT fk_ip_inv FOREIGN KEY (invoice_id) REFERENCES student_invoices(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS installment_schedules (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  school_id BIGINT UNSIGNED NOT NULL,
+  plan_id BIGINT UNSIGNED NOT NULL,
+  installment_number INT NOT NULL,
+  amount_due DECIMAL(14,2) NOT NULL,
+  amount_paid DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+  due_date DATE NOT NULL,
+  status ENUM('PENDING','PARTIAL','PAID','OVERDUE','WAIVED') NOT NULL DEFAULT 'PENDING',
+  paid_at DATETIME NULL,
+  CONSTRAINT fk_is_plan FOREIGN KEY (plan_id) REFERENCES installment_plans(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS payment_submissions (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  school_id BIGINT UNSIGNED NOT NULL,
+  student_id BIGINT UNSIGNED NOT NULL,
+  invoice_id BIGINT UNSIGNED NOT NULL,
+  installment_schedule_id BIGINT UNSIGNED NULL,
+  parent_id BIGINT UNSIGNED NOT NULL,
+  submission_ref VARCHAR(80) NOT NULL UNIQUE,
+  payment_method ENUM('MTN_MOMO','ORANGE_MONEY') NOT NULL,
+  amount_submitted DECIMAL(14,2) NOT NULL,
+  sender_number VARCHAR(64) NOT NULL,
+  receiving_account_number VARCHAR(64) NOT NULL,
+  transaction_ref VARCHAR(120) NOT NULL,
+  transaction_date DATE NOT NULL,
+  transaction_time VARCHAR(32) DEFAULT '',
+  notes TEXT,
+  status ENUM('PENDING_ADMINISTRATOR_VERIFICATION','CONFIRMED','REJECTED','ADDITIONAL_EVIDENCE_REQUIRED','FLAGGED_INVESTIGATION') NOT NULL DEFAULT 'PENDING_ADMINISTRATOR_VERIFICATION',
+  submitted_by BIGINT UNSIGNED NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT fk_ps_school FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE,
+  CONSTRAINT fk_ps_student FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE,
+  CONSTRAINT fk_ps_invoice FOREIGN KEY (invoice_id) REFERENCES student_invoices(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS payment_proofs (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  school_id BIGINT UNSIGNED NOT NULL,
+  submission_id BIGINT UNSIGNED NOT NULL,
+  original_filename VARCHAR(255) NOT NULL,
+  stored_filename VARCHAR(255) NOT NULL UNIQUE,
+  mime_type VARCHAR(100) NOT NULL,
+  size_bytes BIGINT UNSIGNED NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_pp_sub FOREIGN KEY (submission_id) REFERENCES payment_submissions(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS payment_verifications (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  school_id BIGINT UNSIGNED NOT NULL,
+  submission_id BIGINT UNSIGNED NOT NULL,
+  action ENUM('CONFIRM','REJECT','REQUEST_EVIDENCE','FLAG') NOT NULL,
+  reason_or_note TEXT,
+  confirmed_amount DECIMAL(14,2) NULL,
+  verified_by BIGINT UNSIGNED NOT NULL,
+  verified_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_pv_sub FOREIGN KEY (submission_id) REFERENCES payment_submissions(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS payment_transactions (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  school_id BIGINT UNSIGNED NOT NULL,
+  submission_id BIGINT UNSIGNED NOT NULL UNIQUE,
+  student_id BIGINT UNSIGNED NOT NULL,
+  transaction_ref VARCHAR(120) NOT NULL,
+  payment_method ENUM('MTN_MOMO','ORANGE_MONEY') NOT NULL,
+  amount_confirmed DECIMAL(14,2) NOT NULL,
+  currency VARCHAR(10) NOT NULL DEFAULT 'XAF',
+  confirmed_by BIGINT UNSIGNED NOT NULL,
+  confirmed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  status ENUM('CONFIRMED','REVERSED','REFUNDED') NOT NULL DEFAULT 'CONFIRMED',
+  UNIQUE KEY uq_tx_ref (school_id, payment_method, transaction_ref),
+  CONSTRAINT fk_pt_sub FOREIGN KEY (submission_id) REFERENCES payment_submissions(id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS payment_allocations (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  school_id BIGINT UNSIGNED NOT NULL,
+  transaction_id BIGINT UNSIGNED NOT NULL,
+  invoice_id BIGINT UNSIGNED NOT NULL,
+  installment_schedule_id BIGINT UNSIGNED NULL,
+  amount_allocated DECIMAL(14,2) NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_pa_tx FOREIGN KEY (transaction_id) REFERENCES payment_transactions(id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS financial_ledger (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  school_id BIGINT UNSIGNED NOT NULL,
+  student_id BIGINT UNSIGNED NOT NULL,
+  transaction_id BIGINT UNSIGNED NULL,
+  entry_type ENUM('INVOICE_DEBIT','CONFIRMED_PAYMENT_CREDIT','REVERSAL_DEBIT','REFUND_DEBIT') NOT NULL,
+  amount DECIMAL(14,2) NOT NULL,
+  previous_balance DECIMAL(14,2) NOT NULL,
+  new_balance DECIMAL(14,2) NOT NULL,
+  reference VARCHAR(120) NOT NULL,
+  description TEXT NOT NULL,
+  created_by BIGINT UNSIGNED NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS official_receipts (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  school_id BIGINT UNSIGNED NOT NULL,
+  transaction_id BIGINT UNSIGNED NOT NULL UNIQUE,
+  student_id BIGINT UNSIGNED NOT NULL,
+  receipt_number VARCHAR(80) NOT NULL UNIQUE,
+  verification_code VARCHAR(80) NOT NULL UNIQUE,
+  qr_payload VARCHAR(255) NOT NULL,
+  amount DECIMAL(14,2) NOT NULL,
+  currency VARCHAR(10) NOT NULL,
+  amount_in_words VARCHAR(255) NOT NULL,
+  previous_balance DECIMAL(14,2) NOT NULL,
+  remaining_balance DECIMAL(14,2) NOT NULL,
+  language ENUM('en','fr') NOT NULL DEFAULT 'en',
+  status ENUM('ISSUED','REVERSED','REFUNDED') NOT NULL DEFAULT 'ISSUED',
+  pdf_stored_filename VARCHAR(255) NOT NULL,
+  issued_by BIGINT UNSIGNED NOT NULL,
+  issued_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_or_tx FOREIGN KEY (transaction_id) REFERENCES payment_transactions(id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS receipt_verifications (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  receipt_id BIGINT UNSIGNED NOT NULL,
+  verified_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  verifier_ip VARCHAR(64) DEFAULT '',
+  result VARCHAR(64) NOT NULL,
+  CONSTRAINT fk_rv_rec FOREIGN KEY (receipt_id) REFERENCES official_receipts(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS refund_records (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  school_id BIGINT UNSIGNED NOT NULL,
+  original_transaction_id BIGINT UNSIGNED NOT NULL,
+  original_receipt_id BIGINT UNSIGNED NOT NULL,
+  amount DECIMAL(14,2) NOT NULL,
+  reason TEXT NOT NULL,
+  record_type ENUM('REVERSAL','REFUND') NOT NULL,
+  processed_by BIGINT UNSIGNED NOT NULL,
+  processed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS payment_audit_logs (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  school_id BIGINT UNSIGNED NULL,
+  actor_user_id BIGINT UNSIGNED NULL,
+  entity_type VARCHAR(80) NOT NULL,
+  entity_id VARCHAR(80) NOT NULL,
+  action VARCHAR(120) NOT NULL,
+  details_json JSON NOT NULL,
+  ip_address VARCHAR(64) DEFAULT '',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS scheduled_reminders (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  school_id BIGINT UNSIGNED NOT NULL,
+  installment_schedule_id BIGINT UNSIGNED NOT NULL,
+  student_id BIGINT UNSIGNED NOT NULL,
+  parent_id BIGINT UNSIGNED NOT NULL,
+  channel ENUM('EMAIL','WHATSAPP') NOT NULL,
+  trigger_type VARCHAR(64) NOT NULL,
+  scheduled_for DATETIME NOT NULL,
+  status ENUM('SCHEDULED','SENT','FAILED','CANCELLED','AWAITING_CREDENTIALS') NOT NULL DEFAULT 'SCHEDULED',
+  attempts INT NOT NULL DEFAULT 0,
+  last_error TEXT,
+  sent_at DATETIME NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_rem (installment_schedule_id, channel, trigger_type)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
