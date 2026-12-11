@@ -1,5 +1,6 @@
 import nodemailer from 'nodemailer';
 import { db } from '../db.ts';
+import { escapeHtml } from '../security.ts';
 
 export function isSmtpConfigured(): boolean {
   return Boolean(process.env.SMTP_HOST?.trim() && process.env.SMTP_USER?.trim() && process.env.SMTP_PASS?.trim());
@@ -304,15 +305,15 @@ export async function processDueReminders(): Promise<{ processed: number; sent: 
         subject: `[${row.school_name}] School Fee Installment Reminder – ${row.student_name}`,
         category: `INSTALLMENT_${row.trigger_type}`,
         html: `
-          <p>Dear ${row.parent_name},</p>
-          <p>This is a scheduled reminder from <strong>${row.school_name}</strong> regarding upcoming tuition for <strong>${row.student_name}</strong> (${row.student_reg_no}).</p>
+          <p>Dear ${escapeHtml(row.parent_name)},</p>
+          <p>This is a scheduled reminder from <strong>${escapeHtml(row.school_name)}</strong> regarding upcoming tuition for <strong>${escapeHtml(row.student_name)}</strong> (${escapeHtml(row.student_reg_no)}).</p>
           <ul>
-            <li><strong>Installment Amount Due:</strong> ${remaining.toLocaleString()} ${row.currency}</li>
-            <li><strong>Payment Deadline:</strong> ${row.due_date}</li>
+            <li><strong>Installment Amount Due:</strong> ${escapeHtml(remaining.toLocaleString())} ${escapeHtml(row.currency)}</li>
+            <li><strong>Payment Deadline:</strong> ${escapeHtml(row.due_date)}</li>
             <li><strong>Accepted Local Methods:</strong> MTN Mobile Money / Orange Money (configured in your school portal)</li>
           </ul>
-          <p>Please sign in to your KRR GLOBAL parent portal ${portalLink ? `(${portalLink}) ` : ''}to view payment instructions and upload your Mobile Money proof.</p>
-          <p>School Contact: ${row.school_phone} · ${row.school_email}</p>
+          <p>Please sign in to your KRR GLOBAL parent portal ${portalLink ? `(${escapeHtml(portalLink)}) ` : ''}to view payment instructions and upload your Mobile Money proof.</p>
+          <p>School Contact: ${escapeHtml(row.school_phone)} · ${escapeHtml(row.school_email)}</p>
         `,
       });
       if (res.sent) {

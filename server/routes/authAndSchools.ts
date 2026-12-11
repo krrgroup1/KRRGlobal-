@@ -10,63 +10,17 @@ import {
   requireSchoolContext,
   verifyPassword,
 } from '../security.ts';
-import { ensureCompleteCameroonClassesForSchool, FEE_CATEGORIES } from '../services/feeSnapshotService.ts';
+import { FEE_CATEGORIES } from '../services/feeSnapshotService.ts';
+import {
+  assertTenantQuota,
+  getEffectiveSchoolSubscription,
+  SaasLimitError,
+  seedStandardSchoolStructure,
+  slugify,
+} from '../services/saasService.ts';
 import { getDefaultPublicPagesForSchool } from './academicAndConfig.ts';
 
 export const authAndSchoolsRouter = Router();
-
-function slugify(input: string): string {
-  return input
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 60);
-}
-
-function seedStandardSchoolStructure(schoolId: number, currency: string): void {
-  const yearRes = db
-    .prepare(
-      `INSERT INTO academic_years (school_id, name, start_date, end_date, is_current)
-       VALUES (?, '2026-2027', '2026-09-01', '2027-06-30', 1)`
-    )
-    .run(schoolId);
-  const academicYearId = Number(yearRes.lastInsertRowid);
-
-  // Seed complete Anglophone (Technical Year 1–7, General Form 1–Upper Sixth) and Francophone levels
-  ensureCompleteCameroonClassesForSchool(schoolId, academicYearId);
-
-  const subjectDefs = [
-    ['Mathematics', 'MATH', 4.0],
-    ['English Language', 'ENG', 3.0],
-    ['French Language', 'FR', 3.0],
-    ['Sciences / Physics & Chemistry', 'SCI', 3.0],
-    ['History & Civics', 'HIST', 2.0],
-    ['Computer Science / ICT', 'ICT', 2.0],
-  ] as const;
-
-  const insertSubject = db.prepare(
-    `INSERT INTO subjects (school_id, name, code, coefficient) VALUES (?, ?, ?, ?)`
-  );
-  for (const [name, code, coef] of subjectDefs) {
-    insertSubject.run(schoolId, name, code, coef);
-  }
-
-  const defaultTuition = currency === 'XAF' ? 150000 : 450;
-  const defaultReg = currency === 'XAF' ? 25000 : 60;
-  db.prepare(
-    `INSERT INTO fee_structures (school_id, academic_year_id, class_id, category, title, amount, currency, due_date, is_mandatory)
-     VALUES (?, ?, NULL, 'REGISTRATION', 'Annual Registration & Enrollment Fee', ?, ?, '2026-09-15', 1),
-            (?, ?, NULL, 'TUITION', 'Annual Tuition Fee', ?, ?, '2027-03-31', 1)`
-  ).run(schoolId, academicYearId, defaultReg, currency, schoolId, academicYearId, defaultTuition, currency);
-
-  db.prepare(
-    `INSERT INTO installment_policies (
-      school_id, academic_year_id, name, min_initial_payment_pct, num_installments,
-      min_installment_amount, max_period_days, grace_days, allow_custom_dates, is_active
-    ) VALUES (?, ?, 'Standard 3-Tranche School Fee Plan', 30, 3, ?, 210, 5, 1, 1)`
-  ).run(schoolId, academicYearId, currency === 'XAF' ? 15000 : 50);
-}
 
 authAndSchoolsRouter.get('/auth/bootstrap-status', (_req, res) => {
   const userCount = (db.prepare(`SELECT COUNT(*) AS cnt FROM users`).get() as { cnt: number }).cnt;
@@ -128,7 +82,25 @@ authAndSchoolsRouter.post('/auth/setup', rateLimit(10, 60_000), (req, res) => {
   res.status(201).json({ token, expiresAt, user });
 });
 
-authAndSchoolsRouter.post('/auth/register-school', rateLimit(10, 60_000), (req, res) => {
+authAndSchoolsRouter.post('/auth/register-school', rateLimit(10, 60_000), (req, res, next) => {
+  if (!req.headers.authorization) {
+    res.status(403).json({
+      error:
+        'Direct public school registration is disabled. Please choose a subscription plan and submit a school onboarding application with Mobile Money payment verification.',
+    });
+    return;
+  }
+  authenticate(req, res, () => {
+    if (req.user?.role !== 'platform_super_admin') {
+      res.status(403).json({
+        error:
+          'Only a Platform Super Administrator can provision a school directly. Public schools must complete subscription onboarding and payment verification.',
+      });
+      return;
+    }
+    next();
+  });
+}, (req, res) => {
   const {
     schoolName,
     country,
@@ -462,6 +434,15 @@ authAndSchoolsRouter.get('/public/schools/:slug', (req, res) => {
     )
     .all(school.id);
 
+  const events = db
+    .prepare(
+      `SELECT id, title_en, title_fr, event_type, start_date, end_date, location, description, is_public
+       FROM school_events
+       WHERE school_id = ? AND is_public = 1
+       ORDER BY start_date ASC LIMIT 8`
+    )
+    .all(school.id);
+
   const classes = db
     .prepare(
       `SELECT c.id, c.name, c.name_en, c.name_fr, c.section, c.stream, c.level_code, c.education_system,
@@ -541,6 +522,7 @@ authAndSchoolsRouter.get('/public/schools/:slug', (req, res) => {
   res.json({
     school,
     announcements,
+    events,
     classes,
     pathways,
     trades,
@@ -557,9 +539,15 @@ authAndSchoolsRouter.get('/schools', authenticate, requireRoles('platform_super_
   const schools = db
     .prepare(
       `SELECT s.*,
-              (SELECT COUNT(*) FROM students st WHERE st.school_id = s.id) AS student_count,
+              (SELECT COUNT(*) FROM students st WHERE st.school_id = s.id AND st.status = 'ACTIVE') AS student_count,
+              (SELECT COUNT(*) FROM users u WHERE u.school_id = s.id AND u.is_active = 1 AND u.role NOT IN ('parent', 'student')) AS staff_count,
               (SELECT COUNT(*) FROM admissions ad WHERE ad.school_id = s.id) AS admission_count,
-              (SELECT COALESCE(SUM(pt.amount_confirmed), 0) FROM payment_transactions pt WHERE pt.school_id = s.id AND pt.status = 'CONFIRMED') AS confirmed_revenue
+              (SELECT COALESCE(SUM(pt.amount_confirmed), 0) FROM payment_transactions pt WHERE pt.school_id = s.id AND pt.status = 'CONFIRMED') AS confirmed_revenue,
+              (SELECT ss.plan_id FROM school_subscriptions ss WHERE ss.school_id = s.id ORDER BY ss.id DESC LIMIT 1) AS sub_plan_id,
+              (SELECT ss.plan_name FROM school_subscriptions ss WHERE ss.school_id = s.id ORDER BY ss.id DESC LIMIT 1) AS sub_plan_name,
+              (SELECT ss.ends_at FROM school_subscriptions ss WHERE ss.school_id = s.id ORDER BY ss.id DESC LIMIT 1) AS sub_ends_at,
+              (SELECT ss.max_students FROM school_subscriptions ss WHERE ss.school_id = s.id ORDER BY ss.id DESC LIMIT 1) AS sub_max_students,
+              (SELECT ss.max_staff FROM school_subscriptions ss WHERE ss.school_id = s.id ORDER BY ss.id DESC LIMIT 1) AS sub_max_staff
        FROM schools s ORDER BY s.created_at DESC`
     )
     .all();
@@ -568,10 +556,8 @@ authAndSchoolsRouter.get('/schools', authenticate, requireRoles('platform_super_
 
 authAndSchoolsRouter.get('/school/settings', authenticate, requireSchoolContext, (req, res) => {
   const school = db.prepare(`SELECT * FROM schools WHERE id = ?`).get(req.effectiveSchoolId);
-  const subscription = db
-    .prepare(`SELECT * FROM school_subscriptions WHERE school_id = ? ORDER BY id DESC LIMIT 1`)
-    .get(req.effectiveSchoolId);
-  res.json({ school, subscription });
+  const effective = getEffectiveSchoolSubscription(req.effectiveSchoolId!);
+  res.json({ school, subscription: effective.subscription, subscriptionSummary: effective });
 });
 
 authAndSchoolsRouter.patch(
@@ -672,8 +658,14 @@ authAndSchoolsRouter.get(
   (req, res) => {
     const staff = db
       .prepare(
-        `SELECT id, full_name, email, phone, role, language, is_active, created_at
-         FROM users WHERE school_id = ? AND role NOT IN ('parent', 'student') ORDER BY created_at DESC`
+        `SELECT u.id, u.full_name, u.email, u.phone, u.role, u.language, u.is_active, u.created_at,
+                sp.department_id, d.name_en AS department_name, sp.staff_code, sp.job_title,
+                sp.employment_type, sp.employment_status, sp.hire_date
+         FROM users u
+         LEFT JOIN staff_profiles sp ON sp.user_id = u.id
+         LEFT JOIN departments d ON d.id = sp.department_id
+         WHERE u.school_id = ? AND u.role NOT IN ('parent', 'student')
+         ORDER BY u.created_at DESC`
       )
       .all(req.effectiveSchoolId);
     const assignments = db
@@ -702,6 +694,16 @@ authAndSchoolsRouter.post(
     if (!fullName || !email || !password || !staffRoles.includes(role) || String(password).length < 8) {
       res.status(400).json({ error: 'Valid staff name, email, role, and password (min 8 chars) required.' });
       return;
+    }
+
+    try {
+      assertTenantQuota(req.effectiveSchoolId!, { kind: 'staff' });
+    } catch (err) {
+      if (err instanceof SaasLimitError) {
+        res.status(err.status).json({ error: err.message, code: err.code });
+        return;
+      }
+      throw err;
     }
 
     const cleanEmail = String(email).trim().toLowerCase();

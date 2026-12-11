@@ -1,0 +1,235 @@
+-- KRR GLOBAL Non-Destructive Migration 003 (MySQL 8+ / MariaDB 10.6+)
+-- Adds password reset tokens, HR departments/staff/attendance, leave requests, timetable,
+-- school events, discipline, messaging, student portal user linkage, and campus modules.
+
+SET NAMES utf8mb4;
+SET FOREIGN_KEY_CHECKS = 1;
+
+ALTER TABLE students ADD COLUMN IF NOT EXISTS user_id BIGINT UNSIGNED NULL;
+
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id BIGINT UNSIGNED NOT NULL,
+  token_hash CHAR(64) NOT NULL UNIQUE,
+  expires_at DATETIME NOT NULL,
+  used_at DATETIME NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_prt_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS departments (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  school_id BIGINT UNSIGNED NOT NULL,
+  code VARCHAR(48) NOT NULL,
+  name_en VARCHAR(180) NOT NULL,
+  name_fr VARCHAR(180) DEFAULT '',
+  head_user_id BIGINT UNSIGNED NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_dept_code (school_id, code),
+  CONSTRAINT fk_dept_school FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS staff_profiles (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  school_id BIGINT UNSIGNED NOT NULL,
+  user_id BIGINT UNSIGNED NOT NULL UNIQUE,
+  department_id BIGINT UNSIGNED NULL,
+  staff_code VARCHAR(64) DEFAULT '',
+  job_title VARCHAR(160) DEFAULT '',
+  employment_type VARCHAR(64) NOT NULL DEFAULT 'FULL_TIME',
+  employment_status ENUM('ACTIVE','ON_LEAVE','SUSPENDED','INACTIVE') NOT NULL DEFAULT 'ACTIVE',
+  hire_date VARCHAR(32) DEFAULT '',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT fk_sp_school FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE,
+  CONSTRAINT fk_sp_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS staff_attendance (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  school_id BIGINT UNSIGNED NOT NULL,
+  user_id BIGINT UNSIGNED NOT NULL,
+  attendance_date DATE NOT NULL,
+  status ENUM('PRESENT','ABSENT','LATE','ON_LEAVE') NOT NULL,
+  note TEXT,
+  recorded_by BIGINT UNSIGNED NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_staff_att (school_id, user_id, attendance_date),
+  CONSTRAINT fk_sa_school FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS leave_requests (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  school_id BIGINT UNSIGNED NOT NULL,
+  requester_user_id BIGINT UNSIGNED NOT NULL,
+  student_id BIGINT UNSIGNED NULL,
+  leave_type VARCHAR(64) NOT NULL DEFAULT 'MEDICAL',
+  start_date DATE NOT NULL,
+  end_date DATE NOT NULL,
+  reason TEXT NOT NULL,
+  status ENUM('PENDING','APPROVED','REJECTED') NOT NULL DEFAULT 'PENDING',
+  reviewed_by BIGINT UNSIGNED NULL,
+  reviewed_at DATETIME NULL,
+  review_note TEXT,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_lr_school FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS timetable_slots (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  school_id BIGINT UNSIGNED NOT NULL,
+  academic_year_id BIGINT UNSIGNED NULL,
+  class_id BIGINT UNSIGNED NOT NULL,
+  subject_id BIGINT UNSIGNED NOT NULL,
+  teacher_user_id BIGINT UNSIGNED NULL,
+  day_of_week TINYINT UNSIGNED NOT NULL,
+  start_time VARCHAR(16) NOT NULL,
+  end_time VARCHAR(16) NOT NULL,
+  room_label VARCHAR(80) DEFAULT '',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_tt_school FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS school_events (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  school_id BIGINT UNSIGNED NOT NULL,
+  title_en VARCHAR(220) NOT NULL,
+  title_fr VARCHAR(220) DEFAULT '',
+  event_type VARCHAR(64) NOT NULL DEFAULT 'ACADEMIC',
+  start_date DATE NOT NULL,
+  end_date VARCHAR(32) DEFAULT '',
+  location VARCHAR(180) DEFAULT '',
+  description TEXT,
+  is_public TINYINT(1) NOT NULL DEFAULT 1,
+  created_by BIGINT UNSIGNED NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_ev_school FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS disciplinary_records (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  school_id BIGINT UNSIGNED NOT NULL,
+  student_id BIGINT UNSIGNED NOT NULL,
+  incident_date DATE NOT NULL,
+  category VARCHAR(80) NOT NULL DEFAULT 'CONDUCT',
+  severity ENUM('LOW','MODERATE','HIGH') NOT NULL DEFAULT 'LOW',
+  description TEXT NOT NULL,
+  action_taken TEXT,
+  parent_notified TINYINT(1) NOT NULL DEFAULT 0,
+  recorded_by BIGINT UNSIGNED NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_dr_school FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS portal_messages (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  school_id BIGINT UNSIGNED NOT NULL,
+  sender_user_id BIGINT UNSIGNED NOT NULL,
+  recipient_user_id BIGINT UNSIGNED NULL,
+  student_id BIGINT UNSIGNED NULL,
+  subject VARCHAR(220) NOT NULL,
+  body TEXT NOT NULL,
+  is_read TINYINT(1) NOT NULL DEFAULT 0,
+  read_at DATETIME NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_pm_school FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS school_module_settings (
+  school_id BIGINT UNSIGNED PRIMARY KEY,
+  library_enabled TINYINT(1) NOT NULL DEFAULT 1,
+  resources_enabled TINYINT(1) NOT NULL DEFAULT 1,
+  transport_enabled TINYINT(1) NOT NULL DEFAULT 1,
+  boarding_enabled TINYINT(1) NOT NULL DEFAULT 1,
+  messaging_enabled TINYINT(1) NOT NULL DEFAULT 1,
+  timetable_enabled TINYINT(1) NOT NULL DEFAULT 1,
+  hr_attendance_enabled TINYINT(1) NOT NULL DEFAULT 1,
+  updated_by BIGINT UNSIGNED NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT fk_sms_school FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS library_books (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  school_id BIGINT UNSIGNED NOT NULL,
+  title VARCHAR(220) NOT NULL,
+  author VARCHAR(180) DEFAULT '',
+  isbn VARCHAR(64) DEFAULT '',
+  category VARCHAR(80) DEFAULT 'General',
+  copies_total INT NOT NULL DEFAULT 1,
+  copies_available INT NOT NULL DEFAULT 1,
+  shelf_code VARCHAR(64) DEFAULT '',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_lb_school FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS library_loans (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  school_id BIGINT UNSIGNED NOT NULL,
+  book_id BIGINT UNSIGNED NOT NULL,
+  student_id BIGINT UNSIGNED NULL,
+  borrower_user_id BIGINT UNSIGNED NULL,
+  borrowed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  due_date DATE NOT NULL,
+  returned_at DATETIME NULL,
+  status ENUM('BORROWED','RETURNED','OVERDUE') NOT NULL DEFAULT 'BORROWED',
+  issued_by BIGINT UNSIGNED NULL,
+  CONSTRAINT fk_ll_school FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS school_resources (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  school_id BIGINT UNSIGNED NOT NULL,
+  class_id BIGINT UNSIGNED NULL,
+  subject_id BIGINT UNSIGNED NULL,
+  title VARCHAR(220) NOT NULL,
+  resource_type VARCHAR(64) NOT NULL DEFAULT 'STUDY_GUIDE',
+  url_or_ref VARCHAR(512) NOT NULL,
+  description TEXT,
+  is_public TINYINT(1) NOT NULL DEFAULT 0,
+  uploaded_by BIGINT UNSIGNED NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_sr_school FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS transport_routes (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  school_id BIGINT UNSIGNED NOT NULL,
+  route_name VARCHAR(180) NOT NULL,
+  driver_name VARCHAR(160) DEFAULT '',
+  driver_phone VARCHAR(64) DEFAULT '',
+  vehicle_plate VARCHAR(64) DEFAULT '',
+  annual_fee DECIMAL(12,2) NOT NULL DEFAULT 0,
+  stops_summary TEXT,
+  is_active TINYINT(1) NOT NULL DEFAULT 1,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_tr_school FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS transport_allocations (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  school_id BIGINT UNSIGNED NOT NULL,
+  route_id BIGINT UNSIGNED NOT NULL,
+  student_id BIGINT UNSIGNED NOT NULL,
+  pickup_stop VARCHAR(180) DEFAULT '',
+  status ENUM('ACTIVE','INACTIVE') NOT NULL DEFAULT 'ACTIVE',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_ta_student (school_id, student_id),
+  CONSTRAINT fk_ta_school FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS boarding_allocations (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  school_id BIGINT UNSIGNED NOT NULL,
+  student_id BIGINT UNSIGNED NOT NULL,
+  dormitory_name VARCHAR(160) NOT NULL,
+  room_number VARCHAR(64) NOT NULL,
+  bed_number VARCHAR(64) DEFAULT '',
+  status ENUM('ACTIVE','VACATED') NOT NULL DEFAULT 'ACTIVE',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_ba_student (school_id, student_id),
+  CONSTRAINT fk_ba_school FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT IGNORE INTO schema_migrations (version, description)
+VALUES ('003_operations_hr_portal_modules', 'Password reset, HR, attendance, leave, timetable, events, discipline, messaging, student portal, and campus modules');

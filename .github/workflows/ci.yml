@@ -1,10 +1,10 @@
-name: KRR GLOBAL CI
+name: KRR GLOBAL CI & Multi-Host Build
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, master ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, master ]
 
 jobs:
   verify:
@@ -14,14 +14,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: 'npm'
       - run: npm ci
       - run: npm run lint
       - run: npm run build
-      - name: Run automated acceptance tests
+      - name: Run automated acceptance tests (Sections 1-41)
         run: npx tsx tests/acceptance.ts
+      - name: Build multi-host deployment bundles
+        run: npm run package:deployments
       - name: Setup PHP 8.2 for syntax checks
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.2'
-      - name: Lint PHP core files
+      - name: Lint PHP core & WordPress plugin files
         run: find php-core -name "*.php" -print0 | xargs -0 -n1 php -l

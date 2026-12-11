@@ -4,22 +4,29 @@ import {
   Award,
   Bell,
   BookOpen,
+  Briefcase,
   Building2,
+  CalendarDays,
   CheckCircle2,
+  CreditCard,
   Download,
   FileCheck2,
   Globe,
+  KeyRound,
   LayoutGrid,
   LogOut,
   Menu,
+  MessageSquare,
   Moon,
   PenTool,
   Plus,
   RefreshCw,
   ScanSearch,
   ShieldAlert,
+  ShieldCheck,
   Smartphone,
   Sun,
+  ToggleLeft,
   Trash2,
   UserPlus,
   Users,
@@ -27,7 +34,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { apiJson, fetchAuthenticatedBlob, setActiveSchoolOverride } from '../api';
+import { apiFormData, apiJson, fetchAuthenticatedBlob, setActiveSchoolOverride } from '../api';
 import { formatMoney, Lang, t } from '../i18n';
 import type {
   AcademicClass,
@@ -40,16 +47,24 @@ import type {
   PaymentAccount,
   PaymentSubmission,
   ReportCardResponse,
+  SaasPaymentSubmission,
+  SaasSubscriptionPlan,
   School,
+  StaffProfile,
   Student,
   StudentSubjectEnrolment,
   TechnicalTrade,
+  TenantSubscriptionSummary,
   User,
 } from '../types';
+import { ChangePasswordCard } from './ChangePasswordCard';
 import { AcademicStructurePanel } from './admin/AcademicStructurePanel';
 import { BrandingAndSignaturePanel } from './admin/BrandingAndSignaturePanel';
 import { FeeManagementPanel } from './admin/FeeManagementPanel';
 import { ReportCardScannerPanel } from './admin/ReportCardScannerPanel';
+import { SaasPlatformPanel } from './admin/SaasPlatformPanel';
+import { SchoolOperationsPanel } from './admin/SchoolOperationsPanel';
+import { TeacherManagementPanel } from './admin/TeacherManagementPanel';
 import { TradesStreamsSubjectsPanel } from './admin/TradesStreamsSubjectsPanel';
 import { WebsiteAndAdsensePanel } from './admin/WebsiteAndAdsensePanel';
 
@@ -64,18 +79,26 @@ interface AdminDashboardProps {
 }
 
 type AdminTab =
+  | 'saas_control'
   | 'overview'
+  | 'subscription'
   | 'verify_payments'
   | 'momo_config'
   | 'fees_config'
   | 'admissions_ocr'
   | 'academics'
+  | 'teachers_marks'
+  | 'operations'
+  | 'hr_staff'
+  | 'messaging'
+  | 'modules_resources'
   | 'academic_structure'
   | 'curriculum_trades'
   | 'report_scanner'
   | 'reminders'
   | 'branding_signatures'
   | 'website_adsense'
+  | 'security'
   | 'health_deploy';
 
 export function AdminDashboard({
@@ -94,13 +117,15 @@ export function AdminDashboard({
   const canSettings = ['platform_super_admin', 'school_owner', 'principal'].includes(user.role);
   const canSignature = ['platform_super_admin', 'school_owner', 'principal', 'bursar', 'accountant'].includes(user.role);
 
-  const defaultTab: AdminTab = canFinance
-    ? 'overview'
-    : canAdmissions
-      ? 'admissions_ocr'
-      : canAcademics
-        ? 'academics'
-        : 'health_deploy';
+  const defaultTab: AdminTab = isSuperAdmin
+    ? 'saas_control'
+    : canFinance
+      ? 'overview'
+      : canAdmissions
+        ? 'admissions_ocr'
+        : canAcademics
+          ? 'academics'
+          : 'health_deploy';
 
   const [tab, setTab] = useState<AdminTab>(defaultTab);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -158,7 +183,15 @@ export function AdminDashboard({
     streams?: EducationStream[];
     feeStructures: FeeStructure[];
   }>({ academicYears: [], classes: [], subjects: [], trades: [], streams: [], feeStructures: [] });
-  const [staffList, setStaffList] = useState<Array<{ id: number; full_name: string; email: string; role: string }>>([]);
+  const [staffList, setStaffList] = useState<StaffProfile[]>([]);
+  const [transcriptView, setTranscriptView] = useState<{
+    student: { full_name: string; student_reg_no: string; class_name?: string | null };
+    cumulativeAverage: number;
+    totalCoefficient: number;
+    results: Array<Record<string, unknown>>;
+  } | null>(null);
+  const [studentAccountTarget, setStudentAccountTarget] = useState<Student | null>(null);
+  const [studentAccountForm, setStudentAccountForm] = useState({ email: '', password: '' });
 
   const [newStaff, setNewStaff] = useState({ fullName: '', email: '', phone: '', role: 'bursar', password: '' });
   const [gradeForm, setGradeForm] = useState({
@@ -226,6 +259,32 @@ export function AdminDashboard({
     whatsappLogs: Array<Record<string, unknown>>;
   }>({ scheduledReminders: [], emailLogs: [], whatsappLogs: [] });
 
+  // Tenant Subscription & Renewal
+  const [tenantSub, setTenantSub] = useState<
+    | (TenantSubscriptionSummary & {
+        availablePlans?: SaasSubscriptionPlan[];
+        payments?: SaasPaymentSubmission[];
+        history?: Array<Record<string, unknown>>;
+        paymentChannels?: {
+          mtnMomo?: { enabled: boolean; accountName?: string; phoneNumber?: string; instructions?: string };
+          orangeMoney?: { enabled: boolean; accountName?: string; phoneNumber?: string; instructions?: string };
+        };
+      })
+    | null
+  >(null);
+  const [renewForm, setRenewForm] = useState({
+    planId: '',
+    purpose: 'RENEWAL' as 'RENEWAL' | 'UPGRADE' | 'DOWNGRADE',
+    paymentMethod: 'MTN_MOMO' as 'MTN_MOMO' | 'ORANGE_MONEY',
+    amountSubmitted: '',
+    transactionRef: '',
+    paymentDate: new Date().toISOString().slice(0, 10),
+    senderNumber: '',
+    notes: '',
+  });
+  const [renewProofFile, setRenewProofFile] = useState<File | null>(null);
+  const [renewBusy, setRenewBusy] = useState(false);
+
   // Health & Deployment
   const [health, setHealth] = useState<{
     checkedAt: string;
@@ -273,8 +332,22 @@ export function AdminDashboard({
           setSchool(setRes.school);
         }
         if (canSettings) {
-          const stfRes = await apiJson<{ staff: typeof staffList }>('/api/school/staff');
+          const [stfRes, subRes] = await Promise.all([
+            apiJson<{ staff: typeof staffList }>('/api/school/staff'),
+            apiJson<NonNullable<typeof tenantSub>>('/api/school/subscription').catch(() => null),
+          ]);
           setStaffList(stfRes.staff);
+          if (subRes) {
+            setTenantSub(subRes);
+            const fallbackPlan = subRes.plan || subRes.availablePlans?.[0];
+            if (fallbackPlan) {
+              setRenewForm((prev) => ({
+                ...prev,
+                planId: prev.planId || String(fallbackPlan.id),
+                amountSubmitted: prev.amountSubmitted || String(fallbackPlan.price),
+              }));
+            }
+          }
         }
 
         if (canFinance) {
@@ -470,6 +543,38 @@ export function AdminDashboard({
       await loadData();
     } catch (err) {
       setBannerError((err as Error).message);
+    }
+  }
+
+  async function submitRenewalProof(e: React.FormEvent) {
+    e.preventDefault();
+    setBannerError('');
+    setBannerSuccess('');
+    setRenewBusy(true);
+    try {
+      const fd = new FormData();
+      fd.append('planId', renewForm.planId);
+      fd.append('purpose', renewForm.purpose);
+      fd.append('paymentMethod', renewForm.paymentMethod);
+      fd.append('amountSubmitted', renewForm.amountSubmitted);
+      fd.append('transactionRef', renewForm.transactionRef);
+      fd.append('paymentDate', renewForm.paymentDate);
+      fd.append('senderNumber', renewForm.senderNumber);
+      fd.append('notes', renewForm.notes);
+      if (renewProofFile) {
+        fd.append('proof', renewProofFile);
+      }
+      const res = await apiFormData<{ submissionRef: string }>('/api/school/subscription/renewal-proof', fd);
+      setBannerSuccess(
+        `Subscription ${renewForm.purpose.toLowerCase()} proof submitted (${res.submissionRef}). Platform Super Admin will verify your Mobile Money transfer before extending your plan.`
+      );
+      setRenewForm((p) => ({ ...p, transactionRef: '', notes: '' }));
+      setRenewProofFile(null);
+      await loadData();
+    } catch (err) {
+      setBannerError((err as Error).message);
+    } finally {
+      setRenewBusy(false);
     }
   }
 
@@ -1030,18 +1135,26 @@ export function AdminDashboard({
   }
 
   const navItems: Array<{ id: AdminTab; label: string; icon: typeof Activity; show: boolean }> = [
+    { id: 'saas_control', label: 'SaaS Platform Control', icon: ShieldCheck, show: isSuperAdmin },
     { id: 'overview', label: 'Overview & Ledger', icon: Activity, show: true },
+    { id: 'subscription', label: 'Plan & Renewal', icon: CreditCard, show: canSettings && Boolean(school) },
     { id: 'verify_payments', label: 'Payment Verification', icon: FileCheck2, show: canFinance },
     { id: 'fees_config', label: 'Fees & Installments', icon: Wallet, show: canFinance },
     { id: 'momo_config', label: 'Mobile Money Setup', icon: Smartphone, show: canFinance },
     { id: 'admissions_ocr', label: 'Admissions & OCR', icon: Award, show: canAdmissions },
     { id: 'academics', label: 'Students & Staff', icon: Users, show: canAcademics },
+    { id: 'teachers_marks', label: 'Teachers & Marks Review', icon: FileCheck2, show: canSettings },
+    { id: 'operations', label: 'Operations & Attendance', icon: CalendarDays, show: canAcademics || canSettings },
+    { id: 'hr_staff', label: 'HR & Departments', icon: Briefcase, show: canSettings },
+    { id: 'messaging', label: 'Messages & Notices', icon: MessageSquare, show: canAcademics || canAdmissions || canSettings },
+    { id: 'modules_resources', label: 'Modules & Campus', icon: ToggleLeft, show: canSettings || canAcademics },
     { id: 'academic_structure', label: 'Academic Systems', icon: BookOpen, show: canSettings || canAdmissions },
     { id: 'curriculum_trades', label: 'Trades, Streams & Subjects', icon: Wrench, show: canSettings || canAdmissions || canAcademics },
     { id: 'report_scanner', label: 'Report Card Scanner', icon: ScanSearch, show: canAdmissions || canAcademics || canSettings },
     { id: 'reminders', label: 'Reminders & Logs', icon: Bell, show: canFinance },
     { id: 'branding_signatures', label: 'Branding & Signatures', icon: PenTool, show: canSettings || canSignature },
     { id: 'website_adsense', label: 'Website & AdSense', icon: LayoutGrid, show: canSettings },
+    { id: 'security', label: 'Account Security', icon: KeyRound, show: true },
     { id: 'health_deploy', label: 'Health & PHP Packages', icon: Building2, show: true },
   ];
 
@@ -1179,15 +1292,39 @@ export function AdminDashboard({
           </div>
         )}
 
-        {!school && isSuperAdmin && tab !== 'health_deploy' ? (
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center">
-            <h2 className="font-display text-lg font-bold">No Schools Registered Yet</h2>
-            <p className="text-sm text-slate-600 dark:text-slate-400 mt-2">
-              Sign out and register a school via the public onboarding flow, or inspect System Health &amp; PHP Packages.
+        {!school && isSuperAdmin && tab !== 'health_deploy' && tab !== 'saas_control' ? (
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center space-y-3">
+            <h2 className="font-display text-lg font-bold">No Active Schools Selected</h2>
+            <p className="text-sm text-slate-600 dark:text-slate-400">
+              Open the SaaS Platform Control Center to review pending school onboarding applications, verify Mobile Money proofs, and activate schools.
             </p>
+            <button
+              type="button"
+              onClick={() => setTab('saas_control')}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg bg-[#0F2942] text-white dark:bg-amber-600"
+            >
+              <ShieldCheck className="w-4 h-4" />
+              Open SaaS Control Center
+            </button>
           </div>
         ) : (
           <>
+            {tab === 'saas_control' && isSuperAdmin && (
+              <SaasPlatformPanel
+                lang={lang}
+                onNotify={(type, msg) => {
+                  if (type === 'success') {
+                    setBannerError('');
+                    setBannerSuccess(msg);
+                  } else {
+                    setBannerSuccess('');
+                    setBannerError(msg);
+                  }
+                }}
+                onRefreshSchools={() => loadData()}
+              />
+            )}
+
             {tab === 'overview' && (
               <div className="space-y-8">
                 <div className="flex flex-wrap items-center justify-between gap-4">
@@ -1220,6 +1357,51 @@ export function AdminDashboard({
                     )}
                   </div>
                 </div>
+
+                {tenantSub && (
+                  <div
+                    className={`rounded-xl border p-4 flex flex-col md:flex-row md:items-center justify-between gap-4 text-xs ${
+                      tenantSub.isSuspendedBlocked || tenantSub.isExpiredBlocked
+                        ? 'border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30'
+                        : tenantSub.effectiveStatus === 'GRACE_PERIOD'
+                          ? 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30'
+                          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
+                    }`}
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold text-sm">
+                          Subscription: {tenantSub.plan?.name_en || tenantSub.subscription?.plan_name || school?.subscription_plan}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                            tenantSub.effectiveStatus === 'ACTIVE'
+                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300'
+                              : tenantSub.effectiveStatus === 'GRACE_PERIOD'
+                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
+                                : 'bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300'
+                          }`}
+                        >
+                          {tenantSub.effectiveStatus}
+                        </span>
+                      </div>
+                      <p className="text-slate-600 dark:text-slate-400 font-mono">
+                        Students: {tenantSub.usage.students} / {tenantSub.limits.maxStudents} · Staff:{' '}
+                        {tenantSub.usage.staff} / {tenantSub.limits.maxStaff} · Expires:{' '}
+                        {tenantSub.subscription?.ends_at ? tenantSub.subscription.ends_at.slice(0, 10) : 'Unlimited'}
+                      </p>
+                    </div>
+                    {canSettings && (
+                      <button
+                        type="button"
+                        onClick={() => setTab('subscription')}
+                        className="px-4 py-2 rounded-lg bg-[#0F2942] text-white dark:bg-amber-600 font-semibold whitespace-nowrap self-start md:self-auto"
+                      >
+                        Manage / Renew Plan
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 {financeDash && (
                   <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1302,6 +1484,249 @@ export function AdminDashboard({
                       </div>
                     )}
                   </div>
+                )}
+              </div>
+            )}
+
+            {tab === 'subscription' && canSettings && school && (
+              <div className="space-y-6">
+                <div>
+                  <h1 className="font-display text-2xl font-bold">School SaaS Subscription &amp; Plan Quotas</h1>
+                  <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
+                    Monitor active student and staff capacity, expiry timelines, and submit Mobile Money renewal or upgrade proofs for verification.
+                  </p>
+                </div>
+
+                {tenantSub && (
+                  <>
+                    <div className="grid md:grid-cols-4 gap-4">
+                      <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+                        <span className="text-xs text-slate-500">Current Plan</span>
+                        <p className="mt-1 font-display text-lg font-bold">
+                          {tenantSub.plan?.name_en || tenantSub.subscription?.plan_name || school.subscription_plan}
+                        </p>
+                        <span className="text-xs font-mono text-slate-500">
+                          Status: <strong>{tenantSub.effectiveStatus}</strong>
+                        </span>
+                      </div>
+                      <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+                        <span className="text-xs text-slate-500">Active Students Quota</span>
+                        <p className="mt-1 font-mono text-xl font-bold tabular-nums">
+                          {tenantSub.usage.students} / {tenantSub.limits.maxStudents}
+                        </p>
+                        <div className="mt-2 h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                          <div
+                            className="h-full bg-[#0F2942] dark:bg-amber-500"
+                            style={{
+                              width: `${Math.min(100, Math.round((tenantSub.usage.students / Math.max(1, tenantSub.limits.maxStudents)) * 100))}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                      <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+                        <span className="text-xs text-slate-500">Active Staff Quota</span>
+                        <p className="mt-1 font-mono text-xl font-bold tabular-nums">
+                          {tenantSub.usage.staff} / {tenantSub.limits.maxStaff}
+                        </p>
+                        <div className="mt-2 h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                          <div
+                            className="h-full bg-emerald-600"
+                            style={{
+                              width: `${Math.min(100, Math.round((tenantSub.usage.staff / Math.max(1, tenantSub.limits.maxStaff)) * 100))}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                      <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+                        <span className="text-xs text-slate-500">Cycle Expiration</span>
+                        <p className="mt-1 font-mono text-lg font-bold">
+                          {tenantSub.subscription?.ends_at ? tenantSub.subscription.ends_at.slice(0, 10) : 'Unlimited'}
+                        </p>
+                        {tenantSub.subscription?.grace_ends_at && (
+                          <span className="text-xs text-slate-500 font-mono">
+                            Grace ends: {tenantSub.subscription.grace_ends_at.slice(0, 10)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="grid lg:grid-cols-5 gap-6">
+                      <form
+                        onSubmit={submitRenewalProof}
+                        className="lg:col-span-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4 text-xs"
+                      >
+                        <h2 className="font-display text-base font-bold">
+                          Renew or Upgrade Subscription via Mobile Money
+                        </h2>
+                        <div className="grid sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block font-semibold mb-1">Target Plan *</label>
+                            <select
+                              required
+                              value={renewForm.planId}
+                              onChange={(e) => {
+                                const p = tenantSub.availablePlans?.find((pl) => String(pl.id) === e.target.value);
+                                setRenewForm({
+                                  ...renewForm,
+                                  planId: e.target.value,
+                                  amountSubmitted: p ? String(p.price) : renewForm.amountSubmitted,
+                                });
+                              }}
+                              className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                            >
+                              {(tenantSub.availablePlans || []).map((pl) => (
+                                <option key={pl.id} value={pl.id}>
+                                  {pl.name_en} — {formatMoney(pl.price, pl.currency, lang)} ({pl.billing_period})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block font-semibold mb-1">Request Type</label>
+                            <select
+                              value={renewForm.purpose}
+                              onChange={(e) =>
+                                setRenewForm({
+                                  ...renewForm,
+                                  purpose: e.target.value as 'RENEWAL' | 'UPGRADE' | 'DOWNGRADE',
+                                })
+                              }
+                              className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                            >
+                              <option value="RENEWAL">Renew Current Cycle</option>
+                              <option value="UPGRADE">Upgrade Plan</option>
+                              <option value="DOWNGRADE">Downgrade Plan</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block font-semibold mb-1">Payment Channel</label>
+                            <select
+                              value={renewForm.paymentMethod}
+                              onChange={(e) =>
+                                setRenewForm({
+                                  ...renewForm,
+                                  paymentMethod: e.target.value as 'MTN_MOMO' | 'ORANGE_MONEY',
+                                })
+                              }
+                              className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                            >
+                              <option value="MTN_MOMO">MTN Mobile Money</option>
+                              <option value="ORANGE_MONEY">Orange Money</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block font-semibold mb-1">Amount Paid *</label>
+                            <input
+                              type="number"
+                              required
+                              min={1}
+                              value={renewForm.amountSubmitted}
+                              onChange={(e) => setRenewForm({ ...renewForm, amountSubmitted: e.target.value })}
+                              className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono"
+                            />
+                          </div>
+                          <div>
+                            <label className="block font-semibold mb-1">Mobile Money Transaction Ref *</label>
+                            <input
+                              required
+                              placeholder="e.g. MP260412.1120.A91"
+                              value={renewForm.transactionRef}
+                              onChange={(e) => setRenewForm({ ...renewForm, transactionRef: e.target.value })}
+                              className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono"
+                            />
+                          </div>
+                          <div>
+                            <label className="block font-semibold mb-1">Sender Mobile Number</label>
+                            <input
+                              placeholder="+2376..."
+                              value={renewForm.senderNumber}
+                              onChange={(e) => setRenewForm({ ...renewForm, senderNumber: e.target.value })}
+                              className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono"
+                            />
+                          </div>
+                          <div>
+                            <label className="block font-semibold mb-1">Payment Date</label>
+                            <input
+                              type="date"
+                              value={renewForm.paymentDate}
+                              onChange={(e) => setRenewForm({ ...renewForm, paymentDate: e.target.value })}
+                              className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                            />
+                          </div>
+                          <div>
+                            <label className="block font-semibold mb-1">Proof Screenshot / PDF *</label>
+                            <input
+                              type="file"
+                              accept=".jpg,.jpeg,.png,.pdf"
+                              onChange={(e) => setRenewProofFile(e.target.files?.[0] || null)}
+                              className="w-full text-xs"
+                            />
+                          </div>
+                        </div>
+                        <input
+                          placeholder="Notes for platform billing team (optional)"
+                          value={renewForm.notes}
+                          onChange={(e) => setRenewForm({ ...renewForm, notes: e.target.value })}
+                          className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                        />
+                        <button
+                          type="submit"
+                          disabled={renewBusy}
+                          className="px-4 py-2 rounded-lg bg-[#0F2942] text-white dark:bg-amber-600 font-semibold disabled:opacity-50"
+                        >
+                          {renewBusy ? 'Submitting Proof...' : 'Submit Renewal / Upgrade Payment Proof'}
+                        </button>
+                      </form>
+
+                      <div className="lg:col-span-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4 text-xs">
+                        <h2 className="font-display text-base font-bold">Platform Mobile Money Channels</h2>
+                        {tenantSub.paymentChannels?.mtnMomo?.enabled && (
+                          <div className="p-3.5 rounded-lg border border-amber-300/60 dark:border-amber-800 bg-amber-50/50 dark:bg-amber-950/20 space-y-1">
+                            <p className="font-bold text-amber-800 dark:text-amber-300">MTN Mobile Money</p>
+                            <p className="font-mono font-bold text-sm">{tenantSub.paymentChannels.mtnMomo.phoneNumber}</p>
+                            <p>Account: {tenantSub.paymentChannels.mtnMomo.accountName}</p>
+                            <p className="text-slate-600 dark:text-slate-400">
+                              {tenantSub.paymentChannels.mtnMomo.instructions}
+                            </p>
+                          </div>
+                        )}
+                        {tenantSub.paymentChannels?.orangeMoney?.enabled && (
+                          <div className="p-3.5 rounded-lg border border-orange-300/60 dark:border-orange-800 bg-orange-50/50 dark:bg-orange-950/20 space-y-1">
+                            <p className="font-bold text-orange-800 dark:text-orange-300">Orange Money</p>
+                            <p className="font-mono font-bold text-sm">
+                              {tenantSub.paymentChannels.orangeMoney.phoneNumber}
+                            </p>
+                            <p>Account: {tenantSub.paymentChannels.orangeMoney.accountName}</p>
+                            <p className="text-slate-600 dark:text-slate-400">
+                              {tenantSub.paymentChannels.orangeMoney.instructions}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {tenantSub.payments && tenantSub.payments.length > 0 && (
+                      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-3 text-xs">
+                        <h2 className="font-display text-base font-bold">Submitted Subscription Proofs</h2>
+                        <div className="divide-y divide-slate-200 dark:divide-slate-800">
+                          {tenantSub.payments.map((p) => (
+                            <div key={p.id} className="py-2.5 flex flex-wrap justify-between gap-2">
+                              <div>
+                                <p className="font-mono font-semibold">
+                                  {p.submission_ref} · {p.purpose} · {p.payment_method} ({p.transaction_ref})
+                                </p>
+                                <p className="text-slate-500">
+                                  {p.plan_name_en} · {formatMoney(p.amount_submitted, p.currency, lang)}
+                                  {p.reviewer_notes ? ` · Note: ${p.reviewer_notes}` : ''}
+                                </p>
+                              </div>
+                              <span className="font-mono font-bold">{p.status}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             )}
@@ -1883,6 +2308,40 @@ export function AdminDashboard({
                                 >
                                   PDF
                                 </button>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    try {
+                                      const tr = await apiJson<{
+                                        student: { full_name: string; student_reg_no: string; class_name?: string | null };
+                                        cumulativeAverage: number;
+                                        totalCoefficient: number;
+                                        results: Array<Record<string, unknown>>;
+                                      }>(`/api/students/${s.id}/transcript`);
+                                      setTranscriptView(tr);
+                                    } catch (err) {
+                                      setBannerError((err as Error).message);
+                                    }
+                                  }}
+                                  className="underline font-semibold"
+                                >
+                                  Transcript
+                                </button>
+                                {canAdmissions && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setStudentAccountTarget(s);
+                                      setStudentAccountForm({
+                                        email: `${s.student_reg_no.toLowerCase().replace(/[^a-z0-9]/g, '')}@student.krrglobal.local`,
+                                        password: '',
+                                      });
+                                    }}
+                                    className="underline font-semibold text-emerald-700 dark:text-emerald-400"
+                                  >
+                                    Portal Login
+                                  </button>
+                                )}
                               </td>
                             </tr>
                           ))}
@@ -1891,6 +2350,113 @@ export function AdminDashboard({
                     </div>
                   )}
                 </div>
+
+                {studentAccountTarget && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      try {
+                        const res = await apiJson<{ email: string }>(`/api/school/students/${studentAccountTarget.id}/account`, {
+                          method: 'POST',
+                          body: JSON.stringify(studentAccountForm),
+                        });
+                        setBannerSuccess(`Student portal login provisioned for ${studentAccountTarget.full_name} (${res.email}).`);
+                        setStudentAccountTarget(null);
+                      } catch (err) {
+                        setBannerError((err as Error).message);
+                      }
+                    }}
+                    className="rounded-xl border border-emerald-300 dark:border-emerald-800 bg-white dark:bg-slate-900 p-5 space-y-3 text-xs"
+                  >
+                    <div className="flex justify-between items-center">
+                      <h3 className="font-display text-base font-bold">
+                        Provision Student Portal Account · {studentAccountTarget.full_name}
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => setStudentAccountTarget(null)}
+                        className="underline font-semibold"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                    <div className="grid sm:grid-cols-3 gap-3">
+                      <input
+                        type="email"
+                        required
+                        placeholder="Student Login Email *"
+                        value={studentAccountForm.email}
+                        onChange={(e) => setStudentAccountForm({ ...studentAccountForm, email: e.target.value })}
+                        className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                      <input
+                        type="password"
+                        required
+                        minLength={8}
+                        placeholder="Initial Password (min 8 chars) *"
+                        value={studentAccountForm.password}
+                        onChange={(e) => setStudentAccountForm({ ...studentAccountForm, password: e.target.value })}
+                        className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                      <button
+                        type="submit"
+                        className="px-4 py-2 rounded-lg bg-[#0F2942] text-white dark:bg-amber-600 font-semibold"
+                      >
+                        Save Student Portal Login
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {transcriptView && (
+                  <div className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-6 space-y-3 text-xs">
+                    <div className="flex flex-wrap justify-between items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+                      <div>
+                        <h3 className="font-display text-base font-bold">
+                          Cumulative Academic Transcript · {transcriptView.student.full_name} ({transcriptView.student.student_reg_no})
+                        </h3>
+                        <p className="font-mono text-slate-500">
+                          Cumulative Average: {transcriptView.cumulativeAverage.toFixed(2)} / 20 · Total Coefficient: {transcriptView.totalCoefficient}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setTranscriptView(null)}
+                        className="px-3 py-1 rounded border border-slate-300 dark:border-slate-700 font-semibold"
+                      >
+                        Close
+                      </button>
+                    </div>
+                    {transcriptView.results.length === 0 ? (
+                      <p className="text-slate-500">No academic results recorded for this student yet.</p>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left">
+                          <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                            <tr>
+                              <th className="py-2 pr-3">Year · Term</th>
+                              <th className="py-2 pr-3">Subject</th>
+                              <th className="py-2 pr-3 text-right">Coef</th>
+                              <th className="py-2 pr-3 text-right">Score /20</th>
+                              <th className="py-2">Grade</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                            {transcriptView.results.map((r, i) => (
+                              <tr key={i}>
+                                <td className="py-1.5 pr-3 font-mono">{String(r.academic_year_name || '')} · {String(r.term)}</td>
+                                <td className="py-1.5 pr-3 font-semibold">{String(r.subject_code)} — {String(r.subject_name)}</td>
+                                <td className="py-1.5 pr-3 text-right font-mono">{String(r.coefficient)}</td>
+                                <td className="py-1.5 pr-3 text-right font-mono font-bold">{Number(r.total_score || 0).toFixed(2)}</td>
+                                <td className="py-1.5 font-mono">{String(r.grade_letter || '')}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {reportCardView && (
                   <div className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-6 space-y-4 text-xs">
@@ -2141,6 +2707,24 @@ export function AdminDashboard({
               </div>
             )}
 
+            {tab === 'teachers_marks' && canSettings && (
+              <TeacherManagementPanel
+                lang={lang}
+                academicYears={acadConfig.academicYears}
+                classes={acadConfig.classes}
+                subjects={acadConfig.subjects}
+                onNotify={(type, msg) => {
+                  if (type === 'success') {
+                    setBannerError('');
+                    setBannerSuccess(msg);
+                  } else {
+                    setBannerSuccess('');
+                    setBannerError(msg);
+                  }
+                }}
+              />
+            )}
+
             {tab === 'academic_structure' && (canSettings || canAdmissions) && (
               <AcademicStructurePanel
                 canEdit={canSettings}
@@ -2336,6 +2920,48 @@ export function AdminDashboard({
                     setBannerSuccess('');
                     setBannerError(msg);
                   }
+                }}
+              />
+            )}
+
+            {(tab === 'operations' || tab === 'hr_staff' || tab === 'messaging' || tab === 'modules_resources') && (
+              <SchoolOperationsPanel
+                section={tab}
+                lang={lang}
+                canAdmin={canSettings}
+                canAcademics={canAcademics}
+                students={students}
+                classes={acadConfig.classes}
+                subjects={acadConfig.subjects}
+                staffList={staffList}
+                onNotify={(type, msg) => {
+                  if (type === 'success') {
+                    setBannerError('');
+                    setBannerSuccess(msg);
+                  } else {
+                    setBannerSuccess('');
+                    setBannerError(msg);
+                  }
+                }}
+                onRefreshStaff={async () => {
+                  if (canSettings) {
+                    const stfRes = await apiJson<{ staff: StaffProfile[] }>('/api/school/staff');
+                    setStaffList(stfRes.staff);
+                  }
+                }}
+              />
+            )}
+
+            {tab === 'security' && (
+              <ChangePasswordCard
+                lang={lang}
+                onSuccess={(msg) => {
+                  setBannerError('');
+                  setBannerSuccess(msg);
+                }}
+                onError={(err) => {
+                  setBannerSuccess('');
+                  setBannerError(err);
                 }}
               />
             )}

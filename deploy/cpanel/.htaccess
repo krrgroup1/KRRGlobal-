@@ -1,14 +1,56 @@
+# KRR GLOBAL — Universal cPanel & Registrar Shared Hosting (.htaccess)
+# Compatible with GoDaddy, Namecheap, Bluehost, Hostinger, SiteGround, HostGator,
+# A2 Hosting, InMotion, Ionos, OVH, DirectAdmin, and Plesk (Apache 2.4+).
+
 Options -Indexes
-RewriteEngine On
+DirectoryIndex index.php index.html
 
-# Force HTTPS on cPanel / Apache hosting
-RewriteCond %{HTTPS} !=on
-RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+<IfModule mod_setenvif.c>
+    SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1
+</IfModule>
 
-# Block direct HTTP access to private storage and configuration
-RewriteRule ^(private_storage|config|database|src)/ - [F,L]
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteBase /
 
-# Route clean URLs to PHP front controller
-RewriteCond %{REQUEST_FILENAME} !-f
-RewriteCond %{REQUEST_FILENAME} !-d
-RewriteRule ^ index.php [L,QSA]
+    # Preserve Authorization: Bearer header across Apache FastCGI / PHP-FPM / suPHP
+    RewriteCond %{HTTP:Authorization} .
+    RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+    # Proxy-safe HTTPS redirect (prevents Cloudflare / registrar SSL redirect loops)
+    RewriteCond %{HTTPS} !=on
+    RewriteCond %{HTTP:X-Forwarded-Proto} !https
+    RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
+    # Block direct HTTP access to private storage, core PHP, SQL, SQLite DBs, and configs
+    RewriteRule ^(krr_core|private_storage|src|config|database|server|data|backups|vendor|node_modules)(/|$) - [F,L,NC]
+    RewriteRule (^|/)\.(env|git|htaccess|htpasswd) - [F,L,NC]
+    RewriteRule \.(sql|sqlite|db|db-wal|db-shm|log|bak|lock)$ - [F,L,NC]
+
+    # Serve existing static frontend assets directly
+    RewriteCond %{REQUEST_FILENAME} -f [OR]
+    RewriteCond %{REQUEST_FILENAME} -d
+    RewriteRule ^ - [L]
+
+    # Route SPA paths & /api/* endpoints to PHP front controller
+    RewriteRule ^ index.php [L,QSA]
+</IfModule>
+
+<FilesMatch "^(\.env.*|composer\.(json|lock)|package(-lock)?\.json|.*\.sql|.*\.db.*)$">
+    Require all denied
+</FilesMatch>
+
+<IfModule mod_headers.c>
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+</IfModule>
+
+<IfModule mod_expires.c>
+    ExpiresActive On
+    ExpiresByType text/css "access plus 1 year"
+    ExpiresByType application/javascript "access plus 1 year"
+    ExpiresByType image/png "access plus 30 days"
+    ExpiresByType image/jpeg "access plus 30 days"
+    ExpiresByType image/webp "access plus 30 days"
+    ExpiresByType image/svg+xml "access plus 30 days"
+</IfModule>

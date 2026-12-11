@@ -386,11 +386,16 @@ export interface ReportCardRowInput {
   enrolmentType: string;
   coefficient: number;
   caScore: number;
+  classTestScore?: number;
+  assignmentScore?: number;
   practicalScore: number;
   examScore: number;
   totalScore: number;
+  maxScore?: number;
+  percentage?: number;
   weightedScore: number;
   gradeLetter: string;
+  remarks?: string;
 }
 
 export function upsertOfficialReportCardRecord(params: {
@@ -515,6 +520,10 @@ export function upsertOfficialReportCardRecord(params: {
 
 export async function generateReportCardPdfBuffer(params: {
   schoolName: string;
+  schoolSlogan?: string;
+  schoolContact?: string;
+  signatoryName?: string;
+  signatoryTitle?: string;
   studentName: string;
   studentRegNo: string;
   className: string;
@@ -546,15 +555,23 @@ export async function generateReportCardPdfBuffer(params: {
     doc.on('error', (err) => reject(err));
 
     const width = doc.page.width - 80;
-    doc.rect(40, 40, width, 64).fill('#0F2942');
-    doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(14).text(params.schoolName, 54, 52);
+    doc.rect(40, 40, width, 68).fill('#0F2942');
+    doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(14).text(params.schoolName, 54, 50);
     doc
       .font('Helvetica')
-      .fontSize(9)
+      .fontSize(8.8)
       .fillColor('#E2E8F0')
-      .text(`Official Academic Report Card · ${params.term} · ${params.academicYearName}`, 54, 72);
+      .text(
+        `Official Academic Report Card · ${params.term} · ${params.academicYearName}${params.schoolSlogan ? ` — ${params.schoolSlogan}` : ''}`,
+        54,
+        70,
+        { width: width - 28 }
+      );
+    if (params.schoolContact) {
+      doc.fontSize(7.6).fillColor('#CBD5E1').text(params.schoolContact, 54, 86, { width: width - 28 });
+    }
 
-    let y = 118;
+    let y = 122;
     doc.fillColor('#0F172A').font('Helvetica-Bold').fontSize(10).text(`Student: ${params.studentName} (${params.studentRegNo})`, 40, y);
     y += 15;
     doc
@@ -564,88 +581,127 @@ export async function generateReportCardPdfBuffer(params: {
       .text(`Class: ${params.className}  ·  Track/Specialisation: ${params.tradeOrStreamLabel || 'Standard'}`, 40, y);
     y += 22;
 
-    doc.font('Helvetica-Bold').fontSize(8).fillColor('#334155');
+    doc.font('Helvetica-Bold').fontSize(7.6).fillColor('#334155');
     doc.text('Subject', 40, y);
-    doc.text('Type', 210, y);
-    doc.text('Coef', 265, y, { width: 30, align: 'right' });
-    doc.text('CA', 300, y, { width: 35, align: 'right' });
-    doc.text('Prac', 340, y, { width: 35, align: 'right' });
-    doc.text('Exam', 380, y, { width: 35, align: 'right' });
-    doc.text('Final/20', 420, y, { width: 45, align: 'right' });
-    doc.text('Weighted', 470, y, { width: 50, align: 'right' });
-    doc.text('Grd', 525, y, { width: 30, align: 'right' });
+    doc.text('Coef', 202, y, { width: 26, align: 'right' });
+    doc.text('CA', 232, y, { width: 28, align: 'right' });
+    doc.text('Test', 262, y, { width: 28, align: 'right' });
+    doc.text('Asg', 292, y, { width: 28, align: 'right' });
+    doc.text('Prac', 322, y, { width: 28, align: 'right' });
+    doc.text('Exam', 352, y, { width: 28, align: 'right' });
+    doc.text('Total/20', 384, y, { width: 40, align: 'right' });
+    doc.text('%', 426, y, { width: 32, align: 'right' });
+    doc.text('Wtd', 460, y, { width: 38, align: 'right' });
+    doc.text('Grd', 502, y, { width: 22, align: 'right' });
+    doc.text('Remark', 526, y, { width: 29, align: 'right' });
     y += 13;
     doc.moveTo(40, y).lineTo(40 + width, y).stroke('#CBD5E1');
     y += 8;
 
     for (const r of params.rows) {
-      if (y > doc.page.height - 140) {
+      if (y > doc.page.height - 155) {
         doc.addPage();
         y = 48;
       }
-      doc.font('Helvetica').fontSize(8.2).fillColor('#0F172A');
-      doc.text(`${r.subjectCode} — ${r.subjectName}`, 40, y, { width: 165 });
-      doc.text(r.enrolmentType, 210, y, { width: 52 });
-      doc.text(String(r.coefficient), 265, y, { width: 30, align: 'right' });
-      doc.text(r.caScore.toFixed(1), 300, y, { width: 35, align: 'right' });
-      doc.text(r.practicalScore.toFixed(1), 340, y, { width: 35, align: 'right' });
-      doc.text(r.examScore.toFixed(1), 380, y, { width: 35, align: 'right' });
-      doc.font('Helvetica-Bold').text(r.totalScore.toFixed(2), 420, y, { width: 45, align: 'right' });
-      doc.font('Helvetica').text(r.weightedScore.toFixed(2), 470, y, { width: 50, align: 'right' });
-      doc.font('Helvetica-Bold').text(r.gradeLetter, 525, y, { width: 30, align: 'right' });
+      const pct = r.percentage !== undefined ? r.percentage : Number(((r.totalScore / (r.maxScore || 20)) * 100).toFixed(1));
+      doc.font('Helvetica').fontSize(7.8).fillColor('#0F172A');
+      doc.text(`${r.subjectCode} — ${r.subjectName}`, 40, y, { width: 158 });
+      doc.text(String(r.coefficient), 202, y, { width: 26, align: 'right' });
+      doc.text(r.caScore.toFixed(1), 232, y, { width: 28, align: 'right' });
+      doc.text((r.classTestScore ?? 0).toFixed(1), 262, y, { width: 28, align: 'right' });
+      doc.text((r.assignmentScore ?? 0).toFixed(1), 292, y, { width: 28, align: 'right' });
+      doc.text(r.practicalScore.toFixed(1), 322, y, { width: 28, align: 'right' });
+      doc.text(r.examScore.toFixed(1), 352, y, { width: 28, align: 'right' });
+      doc.font('Helvetica-Bold').text(r.totalScore.toFixed(2), 384, y, { width: 40, align: 'right' });
+      doc.font('Helvetica').text(`${pct.toFixed(0)}%`, 426, y, { width: 32, align: 'right' });
+      doc.text(r.weightedScore.toFixed(2), 460, y, { width: 38, align: 'right' });
+      doc.font('Helvetica-Bold').text(r.gradeLetter, 502, y, { width: 22, align: 'right' });
+      doc.font('Helvetica').fontSize(7).fillColor('#475569').text((r.remarks || '').slice(0, 12), 526, y, { width: 29, align: 'right' });
       y += 19;
     }
 
-    y += 12;
+    const overallPct = Number(((params.weightedAverage / 20) * 100).toFixed(1));
+    y += 10;
     doc.moveTo(40, y).lineTo(40 + width, y).stroke('#94A3B8');
     y += 12;
     doc
       .font('Helvetica-Bold')
-      .fontSize(10)
+      .fontSize(9.5)
       .fillColor('#0F2942')
       .text(
-        `Total Coefficient: ${params.totalCoefficient.toFixed(1)}    |    Term Weighted Average: ${params.weightedAverage.toFixed(2)} / 20`,
+        `Total Coefficient: ${params.totalCoefficient.toFixed(1)}    |    Term Weighted Average: ${params.weightedAverage.toFixed(2)} / 20 (${overallPct}%)`,
         40,
         y
       );
 
-    // Cryptographic Anti-Fraud Verification Block
-    if (params.verificationCode) {
-      if (y > doc.page.height - 135) {
+    // Teacher comments & remarks summary (when provided)
+    const remarked = params.rows.filter((r) => r.remarks && r.remarks.trim());
+    if (remarked.length > 0) {
+      y += 20;
+      if (y > doc.page.height - 150) {
         doc.addPage();
-        y = 50;
-      } else {
-        y += 28;
+        y = 48;
       }
+      doc.font('Helvetica-Bold').fontSize(8.2).fillColor('#0F172A').text('Subject Teacher Comments:', 40, y);
+      y += 12;
+      doc.font('Helvetica').fontSize(7.6).fillColor('#334155');
+      for (const r of remarked.slice(0, 6)) {
+        doc.text(`• ${r.subjectCode}: ${r.remarks}`, 46, y, { width: width - 12 });
+        y += 11;
+      }
+    }
 
-      doc.rect(40, y, width, 86).fillAndStroke('#F8FAFC', '#CBD5E1');
+    // Cryptographic Anti-Fraud Verification + Signatory Block
+    if (y > doc.page.height - 140) {
+      doc.addPage();
+      y = 50;
+    } else {
+      y += 22;
+    }
+
+    if (params.verificationCode) {
+      doc.rect(40, y, width, 92).fillAndStroke('#F8FAFC', '#CBD5E1');
       if (qrBuffer) {
-        doc.image(qrBuffer, 50, y + 9, { width: 68, height: 68 });
+        doc.image(qrBuffer, 50, y + 12, { width: 68, height: 68 });
       }
       const textX = qrBuffer ? 130 : 52;
       doc
         .fillColor('#0F2942')
         .font('Helvetica-Bold')
-        .fontSize(9)
+        .fontSize(8.8)
         .text(`OFFICIAL ANTI-FRAUD VERIFICATION CODE: ${params.verificationCode}`, textX, y + 12);
       if (params.snapshotHash) {
         doc
           .fillColor('#475569')
           .font('Helvetica')
-          .fontSize(7.5)
-          .text(`Integrity Digest (SHA-256): ${params.snapshotHash.slice(0, 32)}…`, textX, y + 27);
+          .fontSize(7.4)
+          .text(`Integrity Digest (SHA-256): ${params.snapshotHash.slice(0, 32)}…`, textX, y + 26);
       }
       doc
         .fillColor('#334155')
         .font('Helvetica')
-        .fontSize(7.8)
+        .fontSize(7.6)
         .text(
           params.issuerDeclaration ||
             'Verify this report card authenticity by scanning the QR code or entering the verification code on the school portal.',
           textX,
-          y + 42,
-          { width: width - (textX - 40) - 14 }
+          y + 40,
+          { width: width - (textX - 40) - 165 }
         );
+      if (params.signatoryName || params.signatoryTitle) {
+        const sigX = 40 + width - 150;
+        doc.moveTo(sigX, y + 52).lineTo(sigX + 135, y + 52).stroke('#94A3B8');
+        doc
+          .font('Helvetica-Bold')
+          .fontSize(7.8)
+          .fillColor('#0F2942')
+          .text(params.signatoryName || 'School Principal', sigX, y + 57, { width: 135, align: 'center' });
+        doc
+          .font('Helvetica')
+          .fontSize(7)
+          .fillColor('#475569')
+          .text(params.signatoryTitle || 'Authorized Signatory', sigX, y + 68, { width: 135, align: 'center' });
+      }
     }
 
     doc.end();

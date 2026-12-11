@@ -76,9 +76,16 @@ export interface School {
   faqs_json?: string;
   subscription_plan: string;
   subscription_status: string;
+  is_active?: number;
   student_count?: number;
+  staff_count?: number;
   admission_count?: number;
   confirmed_revenue?: number;
+  sub_plan_id?: number | null;
+  sub_plan_name?: string | null;
+  sub_ends_at?: string | null;
+  sub_max_students?: number | null;
+  sub_max_staff?: number | null;
 }
 
 export interface EducationPathway {
@@ -291,11 +298,17 @@ export interface ReportCardResponse {
     enrolmentType: string;
     coefficient: number;
     caScore: number;
+    classTestScore?: number;
+    assignmentScore?: number;
     practicalScore: number;
     examScore: number;
     totalScore: number;
+    maxScore?: number;
+    percentage?: number;
     weightedScore: number;
     gradeLetter: string;
+    remarks?: string;
+    submissionStatus?: string;
     hasPractical: boolean;
     hasResult: boolean;
   }>;
@@ -755,3 +768,705 @@ export interface ReportCardScanEntry {
   created_at: string;
 }
 
+export interface SchoolModuleSettings {
+  school_id: number;
+  library_enabled: number;
+  resources_enabled: number;
+  transport_enabled: number;
+  boarding_enabled: number;
+  messaging_enabled: number;
+  timetable_enabled: number;
+  hr_attendance_enabled: number;
+}
+
+export interface Department {
+  id: number;
+  school_id: number;
+  code: string;
+  name_en: string;
+  name_fr: string;
+  head_user_id: number | null;
+  head_name?: string | null;
+}
+
+export interface StaffProfile {
+  id: number;
+  full_name: string;
+  email: string;
+  phone: string;
+  role: string;
+  language: 'en' | 'fr';
+  is_active: number;
+  created_at?: string;
+  department_id?: number | null;
+  department_name?: string | null;
+  staff_code?: string | null;
+  job_title?: string | null;
+  employment_type?: string | null;
+  employment_status?: string | null;
+  hire_date?: string | null;
+}
+
+export interface AttendanceRecord {
+  id: number;
+  school_id: number;
+  student_id: number;
+  student_name: string;
+  student_reg_no?: string;
+  class_id: number | null;
+  class_name: string | null;
+  attendance_date: string;
+  status: 'PRESENT' | 'ABSENT' | 'LATE' | 'EXCUSED';
+  note: string;
+}
+
+export interface TimetableSlot {
+  id: number;
+  school_id: number;
+  class_id: number;
+  class_name: string;
+  subject_id: number;
+  subject_name: string;
+  teacher_user_id: number | null;
+  teacher_name?: string | null;
+  day_of_week: number;
+  start_time: string;
+  end_time: string;
+  room_label: string;
+}
+
+export interface SchoolEvent {
+  id: number;
+  school_id?: number;
+  title_en: string;
+  title_fr: string;
+  event_type: string;
+  start_date: string;
+  end_date: string;
+  location: string;
+  description: string;
+  is_public: number;
+}
+
+export interface LeaveRequestRecord {
+  id: number;
+  school_id: number;
+  requester_user_id: number;
+  requester_name: string;
+  student_id: number | null;
+  student_name?: string | null;
+  leave_type: string;
+  start_date: string;
+  end_date: string;
+  reason: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  review_note: string;
+  created_at?: string;
+}
+
+export interface DisciplinaryRecord {
+  id: number;
+  school_id: number;
+  student_id: number;
+  student_name: string;
+  student_reg_no?: string;
+  incident_date: string;
+  category: string;
+  severity: 'LOW' | 'MODERATE' | 'HIGH';
+  description: string;
+  action_taken: string;
+  parent_notified: number;
+  recorded_by_name?: string | null;
+}
+
+export interface ClassRankingEntry {
+  studentId: number;
+  fullName: string;
+  studentRegNo: string;
+  subjectCount: number;
+  weightedAverage: number;
+  rank: number;
+}
+
+export interface PortalMessage {
+  id: number;
+  school_id: number;
+  sender_user_id: number;
+  sender_name: string;
+  sender_role?: string;
+  recipient_user_id: number | null;
+  recipient_name?: string | null;
+  recipient_role?: string | null;
+  student_id: number | null;
+  subject: string;
+  body: string;
+  created_at: string;
+}
+
+export interface LibraryBook {
+  id: number;
+  school_id: number;
+  title: string;
+  author: string;
+  isbn: string;
+  category: string;
+  copies_total: number;
+  copies_available: number;
+  shelf_code: string;
+}
+
+export interface LibraryLoan {
+  id: number;
+  school_id: number;
+  book_id: number;
+  book_title: string;
+  student_id: number;
+  student_name: string;
+  student_reg_no?: string;
+  borrowed_at: string;
+  due_date: string;
+  returned_at?: string | null;
+  status: 'BORROWED' | 'RETURNED' | 'OVERDUE';
+}
+
+export interface SchoolResource {
+  id: number;
+  school_id: number;
+  class_id: number | null;
+  class_name?: string | null;
+  subject_id: number | null;
+  subject_name?: string | null;
+  title: string;
+  resource_type: string;
+  url_or_ref: string;
+  description: string;
+  is_public: number;
+  created_at?: string;
+}
+
+export interface TransportRoute {
+  id: number;
+  school_id: number;
+  route_name: string;
+  driver_name: string;
+  driver_phone: string;
+  vehicle_plate: string;
+  annual_fee: number;
+  stops_summary: string;
+}
+
+export interface TransportAllocation {
+  id: number;
+  school_id: number;
+  route_id: number;
+  route_name: string;
+  student_id: number;
+  student_name: string;
+  student_reg_no?: string;
+  pickup_stop: string;
+  status: string;
+}
+
+export interface BoardingAllocation {
+  id: number;
+  school_id: number;
+  student_id: number;
+  student_name: string;
+  student_reg_no?: string;
+  dormitory_name: string;
+  room_number: string;
+  bed_number: string;
+  status: string;
+}
+
+export interface StudentPortalData {
+  student: Student & { academic_year_name?: string; trade_name?: string; stream_name?: string };
+  timetable: TimetableSlot[];
+  results: Array<{
+    id: number;
+    term: string;
+    subject_name: string;
+    subject_code: string;
+    coefficient: number;
+    ca_score: number;
+    practical_score?: number;
+    exam_score: number;
+    total_score: number;
+    grade_letter: string;
+  }>;
+  attendance: AttendanceRecord[];
+  invoices: Array<{
+    id: number;
+    invoice_number: string;
+    title: string;
+    category: string;
+    total_amount: number;
+    confirmed_paid: number;
+    status: string;
+    due_date: string;
+  }>;
+  feeSummary: {
+    totalFees: number;
+    totalPaid: number;
+    balance: number;
+  };
+  events: SchoolEvent[];
+  messages: PortalMessage[];
+  resources: SchoolResource[];
+  modules: SchoolModuleSettings;
+}
+
+export interface SaasSubscriptionPlan {
+  id: number;
+  code: string;
+  name_en: string;
+  name_fr: string;
+  description_en: string;
+  description_fr: string;
+  billing_period: 'MONTHLY' | 'TERMLY' | 'ANNUAL' | 'CUSTOM';
+  duration_days: number;
+  price: number;
+  currency: string;
+  max_students: number;
+  max_staff: number;
+  storage_limit_mb: number;
+  allowed_modules_json: string;
+  allowed_modules?: Record<string, boolean>;
+  features_json: string;
+  features?: string[];
+  trial_enabled: number;
+  trial_days: number;
+  grace_period_days: number;
+  expired_mode: 'READ_ONLY' | 'SUSPENDED';
+  allow_upgrade: number;
+  allow_downgrade: number;
+  is_featured: number;
+  is_active: number;
+  sort_order: number;
+  assigned_count?: number;
+  application_count?: number;
+}
+
+export interface SaasPublicSettings {
+  platform_name: string;
+  platform_tagline_en: string;
+  platform_tagline_fr: string;
+  company_legal_name: string;
+  support_email: string;
+  support_phone: string;
+  company_address: string;
+  registration_enabled: boolean;
+  default_currency: string;
+  default_duration_days: number;
+  default_grace_days: number;
+  trial_policy_note: string;
+  upgrade_policy_note: string;
+  mtn_momo_enabled: boolean;
+  mtn_momo_number: string;
+  mtn_momo_account_name: string;
+  mtn_momo_instructions: string;
+  orange_money_enabled: boolean;
+  orange_money_number: string;
+  orange_money_account_name: string;
+  orange_money_instructions: string;
+  accepted_currencies: string[];
+  require_proof_upload: boolean;
+  require_transaction_ref: boolean;
+  required_fields: string[];
+  required_docs: string[];
+  hero_headline_en: string;
+  hero_headline_fr: string;
+  hero_subheadline_en: string;
+  hero_subheadline_fr: string;
+  overview_title_en: string;
+  overview_title_fr: string;
+  overview_body_en: string;
+  overview_body_fr: string;
+  features: Array<{ title_en: string; title_fr: string; desc_en: string; desc_fr: string }>;
+  benefits: Array<{ role_en: string; role_fr: string; points_en: string[]; points_fr: string[] }>;
+  onboarding_steps: Array<{ step: string; title_en: string; title_fr: string; desc_en: string; desc_fr: string }>;
+  payment_explanation_en: string;
+  payment_explanation_fr: string;
+  faqs: Array<{ q_en: string; q_fr: string; a_en: string; a_fr: string }>;
+  visible_sections: Record<string, boolean>;
+  about_content_en: string;
+  about_content_fr: string;
+  privacy_policy_en: string;
+  privacy_policy_fr: string;
+  terms_content_en: string;
+  terms_content_fr: string;
+  payment_policy_en: string;
+  payment_policy_fr: string;
+  cookie_notice_en: string;
+  cookie_notice_fr: string;
+  cookie_consent_enabled: boolean;
+  seo_title: string;
+  seo_meta_description: string;
+  seo_keywords: string;
+  canonical_base_url: string;
+  og_title: string;
+  og_description: string;
+  og_image_url: string;
+  robots_directive: string;
+  sitemap_enabled: boolean;
+  adsense_publisher_id: string;
+  adsense_enabled: boolean;
+  footer_copyright: string;
+}
+
+export interface SaasPaymentSubmission {
+  id: number;
+  submission_ref: string;
+  application_id: number | null;
+  school_id: number | null;
+  school_name?: string;
+  school_slug?: string;
+  plan_id: number;
+  plan_code?: string;
+  plan_name_en?: string;
+  plan_price?: number;
+  purpose: 'NEW_SCHOOL' | 'RENEWAL' | 'UPGRADE' | 'DOWNGRADE';
+  payment_method: 'MTN_MOMO' | 'ORANGE_MONEY';
+  amount_submitted: number;
+  currency: string;
+  transaction_ref: string;
+  payment_date: string;
+  sender_number: string;
+  notes: string;
+  proof_original_filename: string;
+  proof_mime_type: string;
+  status: 'PENDING_REVIEW' | 'APPROVED' | 'REJECTED' | 'ADDITIONAL_INFO_REQUIRED';
+  confirmed_amount: number | null;
+  reviewer_notes: string;
+  verified_at: string | null;
+  created_at: string;
+}
+
+export interface SaasSchoolApplication {
+  id: number;
+  application_number: string;
+  plan_id: number;
+  plan_code?: string;
+  plan_name_en?: string;
+  plan_name_fr?: string;
+  plan_price?: number;
+  plan_currency?: string;
+  duration_days?: number;
+  billing_period: string;
+  school_name: string;
+  school_type: string;
+  registration_number: string;
+  country: string;
+  city: string;
+  address: string;
+  school_phone: string;
+  school_email: string;
+  currency: string;
+  admin_full_name: string;
+  admin_email: string;
+  admin_phone: string;
+  language: string;
+  status: string;
+  assigned_school_id: number | null;
+  assigned_school_slug?: string | null;
+  admin_notes: string;
+  info_request_message: string;
+  rejection_reason: string;
+  reviewed_at: string | null;
+  activated_at: string | null;
+  created_at: string;
+  updated_at: string;
+  paymentSubmissions?: SaasPaymentSubmission[];
+  documents?: Array<{
+    id: number;
+    doc_type: string;
+    original_filename: string;
+    mime_type: string;
+    size_bytes: number;
+    created_at: string;
+  }>;
+}
+
+export interface TenantSubscriptionSummary {
+  subscription: {
+    id: number;
+    school_id: number;
+    plan_id: number | null;
+    plan_name: string;
+    billing_cycle: string;
+    status: string;
+    starts_at: string;
+    ends_at: string | null;
+    grace_ends_at: string | null;
+    max_students: number;
+    max_staff: number;
+    storage_limit_mb: number;
+    allowed_modules_json: string;
+    expired_mode: string;
+  } | null;
+  plan: SaasSubscriptionPlan | null;
+  effectiveStatus: string;
+  isSuspendedBlocked: boolean;
+  isExpiredBlocked: boolean;
+  limits: {
+    maxStudents: number;
+    maxStaff: number;
+    storageLimitMb: number;
+    allowedModules: Record<string, boolean>;
+  };
+  usage: {
+    students: number;
+    staff: number;
+  };
+}
+
+export type MarksSubmissionStatus =
+  | 'DRAFT'
+  | 'SUBMITTED'
+  | 'APPROVED'
+  | 'RETURNED_FOR_CORRECTION'
+  | 'PUBLISHED';
+
+export type AssessmentType =
+  | 'TERM_COMPOSITE'
+  | 'CONTINUOUS_ASSESSMENT'
+  | 'CLASS_TEST'
+  | 'ASSIGNMENT'
+  | 'PRACTICAL'
+  | 'EXAM';
+
+export interface TeacherAssignmentRecord {
+  id: number;
+  school_id: number;
+  teacher_user_id: number;
+  class_id: number;
+  class_name: string;
+  class_section?: string;
+  education_system?: string;
+  pathway_type?: string;
+  subject_id: number;
+  subject_name: string;
+  subject_code?: string;
+  coefficient?: number;
+  academic_year_id: number;
+  academic_year_name?: string;
+  is_current_year?: number;
+  trade_id?: number | null;
+  trade_code?: string | null;
+  trade_name?: string | null;
+  stream_id?: number | null;
+  stream_code?: string | null;
+  stream_name?: string | null;
+  term?: string;
+  marks_deadline?: string;
+  notes?: string;
+  class_student_count?: number;
+  student_count?: number;
+  draft_count?: number;
+  submitted_count?: number;
+  approved_count?: number;
+  returned_count?: number;
+  published_count?: number;
+}
+
+export interface ManagedTeacher {
+  id: number;
+  full_name: string;
+  email: string;
+  phone: string;
+  language: 'en' | 'fr';
+  is_active: number;
+  created_at: string;
+  department_id?: number | null;
+  department_name?: string | null;
+  staff_code?: string;
+  teacher_id_number: string;
+  job_title?: string;
+  qualifications?: string;
+  specialization?: string;
+  employment_type?: string;
+  employment_status?: 'ACTIVE' | 'SUSPENDED' | 'INACTIVE' | 'ON_LEAVE' | string;
+  hire_date?: string;
+  assignments: TeacherAssignmentRecord[];
+  workload: {
+    assignedClasses: number;
+    assignedSubjects: number;
+    assignmentPairs: number;
+    expectedStudents: number;
+    draftCount: number;
+    submittedCount: number;
+    approvedCount: number;
+    returnedCount: number;
+    publishedCount: number;
+    totalEntries: number;
+  };
+}
+
+export interface MarksSubmissionLog {
+  id: number;
+  school_id: number;
+  teacher_user_id: number | null;
+  teacher_name?: string | null;
+  academic_year_id: number | null;
+  academic_year_name?: string | null;
+  class_id: number | null;
+  class_name?: string | null;
+  subject_id: number | null;
+  subject_name?: string | null;
+  subject_code?: string | null;
+  term: string;
+  action: 'SAVED_DRAFT' | 'SUBMITTED' | 'APPROVED' | 'RETURNED_FOR_CORRECTION' | 'PUBLISHED';
+  entries_count: number;
+  status_snapshot: string;
+  note: string;
+  actor_name?: string | null;
+  created_at: string;
+}
+
+export interface MarksSubmissionProgressItem {
+  teacher_user_id: number;
+  teacher_name: string;
+  teacher_id_number?: string;
+  class_id: number;
+  class_name: string;
+  subject_id: number;
+  subject_name: string;
+  subject_code: string;
+  academic_year_id: number;
+  academic_year_name: string;
+  assigned_term: string;
+  marks_deadline: string;
+  class_students: number;
+  entered_count: number;
+  submitted_count: number;
+  approved_count: number;
+  returned_count: number;
+  published_count: number;
+}
+
+export interface AdminMarkEntryRow {
+  id: number;
+  student_id: number;
+  student_name: string;
+  student_reg_no: string;
+  class_id: number;
+  class_name: string;
+  subject_id: number;
+  subject_name: string;
+  subject_code: string;
+  academic_year_id: number;
+  academic_year_name: string;
+  term: string;
+  assessment_type: AssessmentType | string;
+  ca_score: number;
+  class_test_score: number;
+  assignment_score: number;
+  practical_score: number;
+  exam_score: number;
+  total_score: number;
+  max_score: number;
+  percentage: number;
+  weighted_score: number;
+  grade_letter: string;
+  remarks: string;
+  assessment_date: string;
+  submission_status: MarksSubmissionStatus | string;
+  review_note: string;
+  teacher_name?: string;
+  reviewer_name?: string;
+  is_published: number;
+  submitted_at?: string | null;
+  reviewed_at?: string | null;
+}
+
+export interface TeacherMarkGridRow {
+  studentId: number;
+  studentRegNo: string;
+  studentName: string;
+  coefficient: number;
+  weights: { caWeight: number; pracWeight: number; examWeight: number };
+  resultId: number | null;
+  assessmentType: AssessmentType | string;
+  caScore: number;
+  classTestScore: number;
+  assignmentScore: number;
+  practicalScore: number;
+  examScore: number;
+  totalScore: number;
+  maxScore: number;
+  percentage: number;
+  weightedScore: number;
+  gradeLetter: string;
+  remarks: string;
+  assessmentDate: string;
+  submissionStatus: MarksSubmissionStatus | string;
+  reviewNote: string;
+  submittedAt: string | null;
+  reviewedAt: string | null;
+  assessments: Array<Record<string, unknown>>;
+}
+
+export interface TeacherDashboardData {
+  profile: {
+    id: number;
+    full_name: string;
+    email: string;
+    phone: string;
+    role: string;
+    language: 'en' | 'fr';
+    is_active: number;
+    teacher_id_number: string;
+    staff_code?: string;
+    job_title?: string;
+    qualifications?: string;
+    specialization?: string;
+    employment_type?: string;
+    employment_status?: string;
+    hire_date?: string;
+    department_name?: string | null;
+    department_name_fr?: string | null;
+  };
+  academicYears: Array<{ id: number; name: string; start_date: string; end_date: string; is_current: number }>;
+  assignments: TeacherAssignmentRecord[];
+  classes: Array<{
+    id: number;
+    name: string;
+    section: string;
+    academic_year_id: number;
+    academic_year_name: string;
+    education_system?: string;
+    pathway_type?: string;
+    trade_code?: string | null;
+    trade_name?: string | null;
+    stream_code?: string | null;
+    stream_name?: string | null;
+    students: Array<{
+      id: number;
+      student_reg_no: string;
+      full_name: string;
+      gender: string;
+      class_id: number;
+      academic_year_id: number;
+      status: string;
+      trade_code?: string | null;
+      stream_code?: string | null;
+      parent_name?: string;
+      parent_phone?: string;
+    }>;
+  }>;
+  announcements: Array<{ id: number; title_en: string; title_fr: string; body_en: string; body_fr: string; created_at: string }>;
+  events: SchoolEvent[];
+  timetable: TimetableSlot[];
+  submissionLogs: MarksSubmissionLog[];
+  returnedAlerts: Array<{
+    id: number;
+    class_id: number;
+    class_name: string;
+    subject_id: number;
+    subject_name: string;
+    term: string;
+    review_note: string;
+    reviewed_at: string;
+    student_name: string;
+  }>;
+}

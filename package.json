@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "backup": "node scripts/backup_sqlite.mjs"
+    "backup": "node scripts/backup_sqlite.mjs",
+    "package:deployments": "node scripts/package_deployments.mjs"
   },
   "dependencies": {
     "@google/genai": "^3.9.0",

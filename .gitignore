@@ -12,3 +12,5 @@ private_storage/*
 !private_storage/.gitkeep
 php-core/vendor/
 php-core/.env*
+deploy_packages/
+*.zip

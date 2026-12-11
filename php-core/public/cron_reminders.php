@@ -3,10 +3,22 @@ declare(strict_types=1);
 
 /**
  * KRR GLOBAL — Scheduled Payment Reminder CLI / Cron Entrypoint
- * Run via Linux VPS / cPanel cron: 0/5 * * * * php /path/to/php-core/public/cron_reminders.php
+ * Run via Linux VPS / cPanel cron: 0,5,10,15,20,25,30,35,40,45,50,55 * * * * php /path/to/public_html/cron_reminders.php
  */
 
+$candidateRoots = [
+    __DIR__ . '/krr_core',
+    dirname(__DIR__),
+    __DIR__,
+];
 $phpCoreRoot = dirname(__DIR__);
+foreach ($candidateRoots as $cand) {
+    if (is_dir($cand . '/src/Core')) {
+        $phpCoreRoot = $cand;
+        break;
+    }
+}
+
 $composerAutoload = $phpCoreRoot . '/vendor/autoload.php';
 if (is_file($composerAutoload)) {
     require_once $composerAutoload;
@@ -28,6 +40,7 @@ use KrrGlobal\Core\Env;
 
 Env::load($phpCoreRoot . '/.env');
 Env::load(dirname($phpCoreRoot) . '/.env');
+Env::load(__DIR__ . '/.env');
 
 $dueCount = 0;
 try {

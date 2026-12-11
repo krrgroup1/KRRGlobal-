@@ -6,6 +6,7 @@ import path from 'path';
 import { BRANDING_DIR, db, DOCUMENTS_DIR, logAudit, PROOFS_DIR, RECEIPTS_DIR, SIGNATURES_DIR, STORAGE_BASE_DIR } from '../db.ts';
 import {
   authenticate,
+  escapeHtml,
   requireRoles,
   requireSchoolContext,
   resolveSafePrivatePath,
@@ -275,7 +276,12 @@ paymentsAndReceiptsRouter.post(
   }
 );
 
-paymentsAndReceiptsRouter.post('/installments/plans', authenticate, requireSchoolContext, (req, res) => {
+paymentsAndReceiptsRouter.post(
+  '/installments/plans',
+  authenticate,
+  requireSchoolContext,
+  requireRoles('parent', 'platform_super_admin', 'school_owner', 'principal', 'bursar', 'accountant'),
+  (req, res) => {
   const { invoiceId, policyId, initialPayment, customInstallments } = req.body ?? {};
   const invoice = db
     .prepare(
@@ -534,6 +540,7 @@ paymentsAndReceiptsRouter.post(
   '/payments/submissions',
   authenticate,
   requireSchoolContext,
+  requireRoles('parent', 'platform_super_admin', 'school_owner', 'principal', 'bursar', 'accountant'),
   uploadProof.single('proof'),
   async (req, res) => {
     const {
@@ -709,8 +716,8 @@ paymentsAndReceiptsRouter.post(
       to: parent.email,
       subject: `[${school.name}] Payment Proof Received (Pending Verification) – ${submissionRef}`,
       category: 'PAYMENT_PENDING_VERIFICATION',
-      html: `<p>Dear ${parent.full_name},</p>
-             <p>We have received your payment evidence (<strong>${submissionRef}</strong>) for <strong>${student.full_name}</strong> (${amt.toLocaleString()} ${school.currency} via ${paymentMethod === 'MTN_MOMO' ? 'MTN Mobile Money' : 'Orange Money'}).</p>
+      html: `<p>Dear ${escapeHtml(parent.full_name)},</p>
+             <p>We have received your payment evidence (<strong>${escapeHtml(submissionRef)}</strong>) for <strong>${escapeHtml(student.full_name)}</strong> (${escapeHtml(amt.toLocaleString())} ${escapeHtml(school.currency)} via ${paymentMethod === 'MTN_MOMO' ? 'MTN Mobile Money' : 'Orange Money'}).</p>
              <p><strong>Important Notice:</strong> Your submission is currently <strong>PENDING ADMINISTRATOR VERIFICATION</strong>. Your outstanding balance has not yet changed and no paid receipt has been issued. Once our bursar verifies receipt of funds, your official PDF receipt will become available immediately.</p>`,
     });
 
@@ -847,9 +854,9 @@ paymentsAndReceiptsRouter.post(
         to: String(sub.parent_email),
         subject: `[${school.name}] Payment Submission Update – ${sub.submission_ref}`,
         category: `PAYMENT_${nextStatus}`,
-        html: `<p>Dear ${sub.parent_name},</p>
-               <p>Your payment submission <strong>${sub.submission_ref}</strong> has been marked <strong>${nextStatus.replace(/_/g, ' ')}</strong>.</p>
-               <p>Administrator Note: ${reasonOrNote}</p>
+        html: `<p>Dear ${escapeHtml(sub.parent_name)},</p>
+               <p>Your payment submission <strong>${escapeHtml(sub.submission_ref)}</strong> has been marked <strong>${escapeHtml(nextStatus.replace(/_/g, ' '))}</strong>.</p>
+               <p>Administrator Note: ${escapeHtml(reasonOrNote)}</p>
                <p>Your school fee balance remains unchanged. Please review details in your parent portal.</p>`,
       });
 
@@ -1235,15 +1242,15 @@ paymentsAndReceiptsRouter.post(
       to: String(sub.parent_email),
       subject: `[${school.name}] Payment Confirmed – Official Receipt ${receiptNumber}`,
       category: 'PAYMENT_CONFIRMED',
-      html: `<p>Dear ${sub.parent_name},</p>
-             <p>Your school fee payment for <strong>${sub.student_name}</strong> has been verified and <strong>CONFIRMED</strong>.</p>
+      html: `<p>Dear ${escapeHtml(sub.parent_name)},</p>
+             <p>Your school fee payment for <strong>${escapeHtml(sub.student_name)}</strong> has been verified and <strong>CONFIRMED</strong>.</p>
              <ul>
-               <li><strong>Amount Confirmed:</strong> ${amtConfirmed.toLocaleString()} ${school.currency}</li>
+               <li><strong>Amount Confirmed:</strong> ${escapeHtml(amtConfirmed.toLocaleString())} ${escapeHtml(school.currency)}</li>
                <li><strong>Payment Method:</strong> ${sub.payment_method === 'MTN_MOMO' ? 'MTN Mobile Money' : 'Orange Money'}</li>
-               <li><strong>Receipt Number:</strong> ${receiptNumber}</li>
-               <li><strong>Remaining Balance:</strong> ${newBalance.toLocaleString()} ${school.currency}</li>
+               <li><strong>Receipt Number:</strong> ${escapeHtml(receiptNumber)}</li>
+               <li><strong>Remaining Balance:</strong> ${escapeHtml(newBalance.toLocaleString())} ${escapeHtml(school.currency)}</li>
              </ul>
-             <p>You can download your official PDF receipt immediately inside your KRR GLOBAL parent portal, or verify authenticity at: ${verificationUrl}</p>`,
+             <p>You can download your official PDF receipt immediately inside your KRR GLOBAL parent portal, or verify authenticity at: ${escapeHtml(verificationUrl)}</p>`,
     });
 
     if (sub.whatsapp_opt_in) {

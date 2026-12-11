@@ -6,6 +6,7 @@ import path from 'path';
 import { db, DOCUMENTS_DIR, logAudit } from '../db.ts';
 import {
   authenticate,
+  escapeHtml,
   hashPassword,
   requireRoles,
   requireSchoolContext,
@@ -16,6 +17,7 @@ import { sendEmailNotification } from '../services/notificationService.ts';
 import { createStudentFeeSnapshotAndInvoices } from '../services/feeSnapshotService.ts';
 import { enrolStudentIntoCurriculumSubjects } from '../services/curriculumService.ts';
 import { runReportCardOcr } from '../services/ocrService.ts';
+import { assertTenantQuota, SaasLimitError } from '../services/saasService.ts';
 
 export const admissionsAndAcademicsRouter = Router();
 
@@ -714,6 +716,16 @@ admissionsAndAcademicsRouter.post(
         return;
       }
 
+      try {
+        assertTenantQuota(req.effectiveSchoolId!, { kind: 'student', additionalCount: 1 });
+      } catch (err) {
+        if (err instanceof SaasLimitError) {
+          res.status(err.status).json({ error: err.message, code: err.code });
+          return;
+        }
+        throw err;
+      }
+
       const targetClassId = assignedClassId ? Number(assignedClassId) : adm.requested_class_id;
       if (!targetClassId) {
         res.status(400).json({ error: 'Please assign an official class when approving an admission.' });
@@ -827,9 +839,9 @@ admissionsAndAcademicsRouter.post(
         to: adm.email,
         subject: `[${school.name}] Admission Approved – ${adm.student_full_name}`,
         category: 'ADMISSION_APPROVED',
-        html: `<p>Dear ${adm.parent_full_name},</p>
-               <p>The admission application <strong>${adm.application_number}</strong> for <strong>${adm.student_full_name}</strong> has been approved.</p>
-               <p>Assigned Registration Number: <strong>${studentRegNo}</strong></p>
+        html: `<p>Dear ${escapeHtml(adm.parent_full_name)},</p>
+               <p>The admission application <strong>${escapeHtml(adm.application_number)}</strong> for <strong>${escapeHtml(adm.student_full_name)}</strong> has been approved.</p>
+               <p>Assigned Registration Number: <strong>${escapeHtml(studentRegNo)}</strong></p>
                <p>Please sign in to your KRR GLOBAL parent portal to review school fees, choose an installment plan, or submit Mobile Money payment proof.</p>`,
       });
     } else {
@@ -885,9 +897,9 @@ admissionsAndAcademicsRouter.post(
           to: adm.email,
           subject: `[${school.name}] Admission Update – ${adm.application_number}`,
           category: `ADMISSION_${nextStatus}`,
-          html: `<p>Dear ${adm.parent_full_name},</p>
-                 <p>Your admission application <strong>${adm.application_number}</strong> status has been updated to <strong>${nextStatus.replace('_', ' ')}</strong>.</p>
-                 <p>Administrator Note: ${reasonOrNote}</p>`,
+          html: `<p>Dear ${escapeHtml(adm.parent_full_name)},</p>
+                 <p>Your admission application <strong>${escapeHtml(adm.application_number)}</strong> status has been updated to <strong>${escapeHtml(nextStatus.replace('_', ' '))}</strong>.</p>
+                 <p>Administrator Note: ${escapeHtml(reasonOrNote)}</p>`,
         });
       }
     }
@@ -940,7 +952,23 @@ admissionsAndAcademicsRouter.get('/students', authenticate, requireSchoolContext
          ORDER BY st.full_name ASC`
       )
       .all(req.effectiveSchoolId, user.id);
-  } else {
+  } else if (user.role === 'student') {
+    students = db
+      .prepare(
+        `SELECT st.*, c.name AS class_name, c.section AS class_section, ay.name AS academic_year_name,
+                p.full_name AS parent_name, p.phone AS parent_phone, p.email AS parent_email,
+                tt.code AS trade_code, tt.name_en AS trade_name, tt.name_fr AS trade_name_fr,
+                es.code AS stream_code, es.name_en AS stream_name, es.name_fr AS stream_name_fr
+         FROM students st
+         LEFT JOIN classes c ON c.id = st.class_id
+         LEFT JOIN academic_years ay ON ay.id = st.academic_year_id
+         LEFT JOIN technical_trades tt ON tt.id = COALESCE(st.trade_id, c.trade_id)
+         LEFT JOIN education_streams es ON es.id = COALESCE(st.stream_id, c.stream_id)
+         JOIN parents p ON p.id = st.parent_id
+         WHERE st.school_id = ? AND st.user_id = ?`
+      )
+      .all(req.effectiveSchoolId, user.id);
+  } else if (['platform_super_admin', 'school_owner', 'principal', 'bursar', 'accountant', 'admissions_officer'].includes(user.role)) {
     students = db
       .prepare(
         `SELECT st.*, c.name AS class_name, c.section AS class_section, ay.name AS academic_year_name,
@@ -957,6 +985,9 @@ admissionsAndAcademicsRouter.get('/students', authenticate, requireSchoolContext
          ORDER BY st.created_at DESC`
       )
       .all(req.effectiveSchoolId);
+  } else {
+    res.status(403).json({ error: 'Access denied to student directory.' });
+    return;
   }
 
   res.json({ students });
@@ -1186,6 +1217,7 @@ admissionsAndAcademicsRouter.post(
     const effectiveStreamId = streamId !== undefined ? (streamId ? Number(streamId) : null) : classRow.stream_id ?? null;
 
     try {
+      assertTenantQuota(req.effectiveSchoolId!, { kind: 'student', additionalCount: 1 });
       const outcome = db.transaction(() => {
         const parentInfo = resolveOrCreateParentForEnrollment({
           schoolId: req.effectiveSchoolId!,
@@ -1288,9 +1320,9 @@ admissionsAndAcademicsRouter.post(
         to: outcome.parentInfo.parentEmail,
         subject: `[${school.name}] Student Enrolled – ${String(studentFullName).trim()}`,
         category: 'DIRECT_STUDENT_ENROLLED',
-        html: `<p>Dear ${outcome.parentInfo.parentFullName},</p>
-               <p><strong>${String(studentFullName).trim()}</strong> has been enrolled in <strong>${classRow.name}</strong> at ${school.name}.</p>
-               <p>Student Registration Number: <strong>${outcome.studentRegNo}</strong></p>
+        html: `<p>Dear ${escapeHtml(outcome.parentInfo.parentFullName)},</p>
+               <p><strong>${escapeHtml(String(studentFullName).trim())}</strong> has been enrolled in <strong>${escapeHtml(classRow.name)}</strong> at ${escapeHtml(school.name)}.</p>
+               <p>Student Registration Number: <strong>${escapeHtml(outcome.studentRegNo)}</strong></p>
                <p>Sign in to the KRR GLOBAL Parent Portal to view assigned fee invoices, installment options, and official receipts.</p>`,
       });
 
@@ -1303,7 +1335,7 @@ admissionsAndAcademicsRouter.post(
         parentCreated: outcome.parentInfo.parentCreated,
       });
     } catch (err) {
-      if (err instanceof HttpRouteError) {
+      if (err instanceof HttpRouteError || err instanceof SaasLimitError) {
         res.status(err.status).json({ error: err.message });
         return;
       }
@@ -1325,6 +1357,7 @@ admissionsAndAcademicsRouter.post(
     }
 
     try {
+      assertTenantQuota(req.effectiveSchoolId!, { kind: 'student', additionalCount: entries.length });
       const enrolledStudents = db.transaction(() => {
         const results: Array<{
           studentId: number;
@@ -1468,7 +1501,7 @@ admissionsAndAcademicsRouter.post(
         students: enrolledStudents,
       });
     } catch (err) {
-      if (err instanceof HttpRouteError) {
+      if (err instanceof HttpRouteError || err instanceof SaasLimitError) {
         res.status(err.status).json({ error: err.message });
         return;
       }
@@ -1503,6 +1536,26 @@ admissionsAndAcademicsRouter.get('/students/:id/academics', authenticate, requir
       res.status(403).json({ error: 'Access denied.' });
       return;
     }
+  } else if (req.user!.role === 'student') {
+    if (student.user_id !== req.user!.id) {
+      res.status(403).json({ error: 'Access denied.' });
+      return;
+    }
+  } else if (req.user!.role === 'teacher') {
+    const assigned = student.class_id
+      ? db
+          .prepare(
+            `SELECT id FROM teacher_assignments WHERE school_id = ? AND teacher_user_id = ? AND class_id = ? AND COALESCE(is_active, 1) = 1`
+          )
+          .get(req.effectiveSchoolId!, req.user!.id, student.class_id)
+      : null;
+    if (!assigned) {
+      res.status(403).json({ error: 'Access denied to student outside assigned classes.' });
+      return;
+    }
+  } else if (!['platform_super_admin', 'school_owner', 'principal', 'admissions_officer'].includes(req.user!.role)) {
+    res.status(403).json({ error: 'Access denied.' });
+    return;
   }
 
   // Parents only see published results; authorized staff/teachers see all results

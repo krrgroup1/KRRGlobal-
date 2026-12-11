@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Bell,
+  CalendarDays,
   Check,
   Copy,
   Download,
@@ -9,6 +10,7 @@ import {
   GraduationCap,
   LogOut,
   Menu,
+  MessageSquare,
   Moon,
   Plus,
   Printer,
@@ -23,21 +25,27 @@ import { formatMoney, Lang, t } from '../i18n';
 import type {
   AcademicClass,
   Admission,
+  AttendanceRecord,
   EducationStream,
   FeeAdjustment,
   InstallmentPolicy,
+  LeaveRequestRecord,
   OfficialReceipt,
   PaymentAccount,
   PaymentSubmission,
+  PortalMessage,
   ReportCardResponse,
   School,
+  SchoolEvent,
   Student,
   StudentFeeSnapshot,
   StudentInvoice,
   StudentSubjectEnrolment,
   TechnicalTrade,
+  TimetableSlot,
   User,
 } from '../types';
+import { ChangePasswordCard } from './ChangePasswordCard';
 
 interface ParentPortalProps {
   user: User;
@@ -49,7 +57,7 @@ interface ParentPortalProps {
   onLogout: () => void;
 }
 
-type ParentTab = 'overview' | 'admissions' | 'fees' | 'pay' | 'receipts' | 'settings';
+type ParentTab = 'overview' | 'admissions' | 'schedule' | 'fees' | 'pay' | 'receipts' | 'messages' | 'settings';
 
 export function ParentPortal({
   user,
@@ -159,28 +167,55 @@ export function ParentPortal({
   const [proofFile, setProofFile] = useState<File | null>(null);
   const [submittingProof, setSubmittingProof] = useState(false);
 
-  // Notification preferences
+  // Notification preferences & Operations (Attendance, Timetable, Events, Leave, Messages, Transcript)
   const [prefs, setPrefs] = useState({
     emailReminders: true,
     whatsappReminders: true,
     paymentAlerts: true,
     academicAlerts: true,
   });
+  const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>([]);
+  const [timetableSlots, setTimetableSlots] = useState<TimetableSlot[]>([]);
+  const [schoolEvents, setSchoolEvents] = useState<SchoolEvent[]>([]);
+  const [leaveRequests, setLeaveRequests] = useState<LeaveRequestRecord[]>([]);
+  const [leaveForm, setLeaveForm] = useState({
+    studentId: '',
+    leaveType: 'MEDICAL',
+    startDate: new Date().toISOString().slice(0, 10),
+    endDate: new Date().toISOString().slice(0, 10),
+    reason: '',
+  });
+  const [messages, setMessages] = useState<PortalMessage[]>([]);
+  const [contacts, setContacts] = useState<Array<{ id: number; full_name: string; role: string }>>([]);
+  const [msgForm, setMsgForm] = useState({ recipientUserId: '', studentId: '', subject: '', body: '' });
+  const [transcriptView, setTranscriptView] = useState<{
+    student: Student;
+    cumulativeAverage: number;
+    totalCoefficient: number;
+    results: Array<Record<string, unknown>>;
+  } | null>(null);
 
   async function loadAll() {
     setLoading(true);
     try {
-      const [stRes, admRes, invRes, accRes, subRes, recRes, cfgRes, polRes, meRes] = await Promise.all([
-        apiJson<{ students: Student[] }>('/api/students'),
-        apiJson<{ admissions: Admission[] }>('/api/admissions'),
-        apiJson<{ invoices: StudentInvoice[]; summary: typeof summary }>('/api/invoices'),
-        apiJson<{ accounts: PaymentAccount[] }>('/api/parent/payment-accounts'),
-        apiJson<{ submissions: PaymentSubmission[] }>('/api/payments/submissions'),
-        apiJson<{ receipts: OfficialReceipt[] }>('/api/receipts'),
-        apiJson<{ classes: AcademicClass[]; trades?: TechnicalTrade[]; streams?: EducationStream[] }>('/api/school/academics-config'),
-        apiJson<{ policies: InstallmentPolicy[] }>('/api/installments/policies'),
-        apiJson<{ preferences: Record<string, number> | null }>('/api/auth/me'),
-      ]);
+      const [stRes, admRes, invRes, accRes, subRes, recRes, cfgRes, polRes, meRes, attRes, ttRes, evRes, lrRes, msgRes, cntRes] =
+        await Promise.all([
+          apiJson<{ students: Student[] }>('/api/students'),
+          apiJson<{ admissions: Admission[] }>('/api/admissions'),
+          apiJson<{ invoices: StudentInvoice[]; summary: typeof summary }>('/api/invoices'),
+          apiJson<{ accounts: PaymentAccount[] }>('/api/parent/payment-accounts'),
+          apiJson<{ submissions: PaymentSubmission[] }>('/api/payments/submissions'),
+          apiJson<{ receipts: OfficialReceipt[] }>('/api/receipts'),
+          apiJson<{ classes: AcademicClass[]; trades?: TechnicalTrade[]; streams?: EducationStream[] }>('/api/school/academics-config'),
+          apiJson<{ policies: InstallmentPolicy[] }>('/api/installments/policies'),
+          apiJson<{ preferences: Record<string, number> | null }>('/api/auth/me'),
+          apiJson<{ records: AttendanceRecord[] }>('/api/school/attendance'),
+          apiJson<{ slots: TimetableSlot[] }>('/api/school/timetable'),
+          apiJson<{ events: SchoolEvent[] }>('/api/school/events'),
+          apiJson<{ requests: LeaveRequestRecord[] }>('/api/school/leave-requests'),
+          apiJson<{ messages: PortalMessage[] }>('/api/messages'),
+          apiJson<{ contacts: Array<{ id: number; full_name: string; role: string }> }>('/api/messages/contacts'),
+        ]);
 
       setStudents(stRes.students);
       setAdmissions(admRes.admissions);
@@ -196,6 +231,18 @@ export function ParentPortal({
       setTrades(cfgRes.trades || []);
       setStreams(cfgRes.streams || []);
       setPolicies(polRes.policies);
+      setAttendanceRecords(attRes.records);
+      setTimetableSlots(ttRes.slots);
+      setSchoolEvents(evRes.events);
+      setLeaveRequests(lrRes.requests);
+      setMessages(msgRes.messages);
+      setContacts(cntRes.contacts);
+      if (stRes.students.length > 0 && !leaveForm.studentId) {
+        setLeaveForm((p) => ({ ...p, studentId: String(stRes.students[0].id) }));
+      }
+      if (cntRes.contacts.length > 0 && !msgForm.recipientUserId) {
+        setMsgForm((p) => ({ ...p, recipientUserId: String(cntRes.contacts[0].id) }));
+      }
 
       if (invRes.invoices.length > 0 && !selectedInvoiceId) {
         const unpaid = invRes.invoices.find((i) => i.status !== 'PAID') ?? invRes.invoices[0];
@@ -488,10 +535,12 @@ export function ParentPortal({
   const navItems: Array<{ id: ParentTab; label: string; icon: typeof GraduationCap }> = [
     { id: 'overview', label: lang === 'fr' ? 'Mes enfants' : 'My Children', icon: GraduationCap },
     { id: 'admissions', label: lang === 'fr' ? 'Inscriptions' : 'Register Child', icon: Plus },
+    { id: 'schedule', label: lang === 'fr' ? 'Assiduité & Horaires' : 'Attendance & Schedule', icon: CalendarDays },
     { id: 'fees', label: lang === 'fr' ? 'Frais & Tranches' : 'Fees & Installments', icon: FileText },
     { id: 'pay', label: lang === 'fr' ? 'Payer (MoMo / OM)' : 'Make Payment', icon: Wallet },
     { id: 'receipts', label: lang === 'fr' ? 'Statuts & Reçus' : 'Status & Receipts', icon: Receipt },
-    { id: 'settings', label: lang === 'fr' ? 'Notifications' : 'Preferences', icon: Bell },
+    { id: 'messages', label: lang === 'fr' ? 'Messagerie' : 'School Messages', icon: MessageSquare },
+    { id: 'settings', label: lang === 'fr' ? 'Préférences & Sécurité' : 'Preferences & Security', icon: Bell },
   ];
 
   return (
@@ -689,13 +738,27 @@ export function ParentPortal({
                               {st.stream_code ? ` · Stream: ${st.stream_code}` : ''} · {st.academic_year_name} · {st.status}
                             </p>
                           </div>
-                          <div className="flex items-center gap-3">
+                          <div className="flex flex-wrap items-center gap-2">
                             <button
                               type="button"
                               onClick={() => viewStudentAcademics(st.id)}
                               className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
                             >
                               Subjects &amp; Report Card
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  const tr = await apiJson<NonNullable<typeof transcriptView>>(`/api/students/${st.id}/transcript`);
+                                  setTranscriptView(tr);
+                                } catch (err) {
+                                  setBannerError((err as Error).message);
+                                }
+                              }}
+                              className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                            >
+                              Transcript
                             </button>
                             <button
                               type="button"
@@ -710,6 +773,54 @@ export function ParentPortal({
                     </div>
                   )}
                 </div>
+
+                {transcriptView && (
+                  <div className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-6 space-y-3 text-xs">
+                    <div className="flex justify-between items-center border-b border-slate-200 dark:border-slate-800 pb-3">
+                      <div>
+                        <h3 className="font-display text-base font-bold">
+                          Cumulative Transcript · {transcriptView.student.full_name} ({transcriptView.student.student_reg_no})
+                        </h3>
+                        <p className="font-mono text-slate-500">
+                          Overall Weighted Avg: {transcriptView.cumulativeAverage.toFixed(2)} / 20 · Coef: {transcriptView.totalCoefficient}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setTranscriptView(null)}
+                        className="px-3 py-1 rounded border border-slate-300 dark:border-slate-700 font-semibold"
+                      >
+                        Close
+                      </button>
+                    </div>
+                    {transcriptView.results.length === 0 ? (
+                      <p className="text-slate-500">No published historical results yet.</p>
+                    ) : (
+                      <table className="w-full text-left">
+                        <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                          <tr>
+                            <th className="py-1.5 pr-3">Year</th>
+                            <th className="py-1.5 pr-3">Term</th>
+                            <th className="py-1.5 pr-3">Subject</th>
+                            <th className="py-1.5 pr-3 text-right">Score /20</th>
+                            <th className="py-1.5">Grade</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {transcriptView.results.map((r, i) => (
+                            <tr key={i}>
+                              <td className="py-1.5 pr-3">{String(r.academic_year_name || '—')}</td>
+                              <td className="py-1.5 pr-3">{String(r.term)}</td>
+                              <td className="py-1.5 pr-3 font-semibold">{String(r.subject_code)} — {String(r.subject_name)}</td>
+                              <td className="py-1.5 pr-3 text-right font-mono font-bold">{String(r.total_score)}</td>
+                              <td className="py-1.5 font-mono">{String(r.grade_letter)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
+                )}
 
                 {selectedStudentAcademics && (
                   <div className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-6 space-y-6">
@@ -1805,46 +1916,307 @@ export function ParentPortal({
               </div>
             )}
 
-            {tab === 'settings' && (
-              <form
-                onSubmit={savePreferences}
-                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 max-w-xl space-y-4 text-sm"
-              >
-                <h1 className="font-display text-xl font-bold">Communication &amp; Reminder Preferences</h1>
-                <p className="text-xs text-slate-500">
-                  Manage automated Email and WhatsApp installment reminder preferences. Contractual financial notifications remain active.
-                </p>
-                <label className="flex items-center gap-2.5">
-                  <input
-                    type="checkbox"
-                    checked={prefs.emailReminders}
-                    onChange={(e) => setPrefs({ ...prefs, emailReminders: e.target.checked })}
-                  />
-                  <span>Receive scheduled installment reminders via Email</span>
-                </label>
-                <label className="flex items-center gap-2.5">
-                  <input
-                    type="checkbox"
-                    checked={prefs.whatsappReminders}
-                    onChange={(e) => setPrefs({ ...prefs, whatsappReminders: e.target.checked })}
-                  />
-                  <span>Receive scheduled installment reminders via WhatsApp</span>
-                </label>
-                <label className="flex items-center gap-2.5">
-                  <input
-                    type="checkbox"
-                    checked={prefs.academicAlerts}
-                    onChange={(e) => setPrefs({ ...prefs, academicAlerts: e.target.checked })}
-                  />
-                  <span>Receive academic report card &amp; admission notifications</span>
-                </label>
-                <button
-                  type="submit"
-                  className="px-5 py-2 rounded-lg bg-[#0F2942] text-white font-semibold hover:bg-[#163A5C]"
+            {tab === 'schedule' && (
+              <div className="space-y-6 text-xs">
+                <div>
+                  <h1 className="font-display text-2xl font-bold">
+                    {lang === 'fr' ? 'Assiduité, Emploi du temps & Événements' : 'Child Attendance, Timetable & School Calendar'}
+                  </h1>
+                  <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
+                    Track attendance registers, weekly class schedules, upcoming events, and submit student absence requests.
+                  </p>
+                </div>
+
+                <div className="grid lg:grid-cols-2 gap-6">
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-3">
+                    <h2 className="font-display text-base font-bold">Recent Attendance Records ({attendanceRecords.length})</h2>
+                    {attendanceRecords.length === 0 ? (
+                      <p className="text-slate-500">No attendance entries recorded yet.</p>
+                    ) : (
+                      <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                        {attendanceRecords.map((a) => (
+                          <div key={a.id} className="py-2 flex justify-between items-center">
+                            <span>
+                              <strong className="font-mono">{a.attendance_date}</strong> · {a.student_name} ({a.class_name || 'Class'})
+                            </span>
+                            <span className="font-mono font-bold">{a.status}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      try {
+                        await apiJson('/api/school/leave-requests', {
+                          method: 'POST',
+                          body: JSON.stringify({ ...leaveForm, studentId: leaveForm.studentId ? Number(leaveForm.studentId) : null }),
+                        });
+                        setBannerSuccess('Student leave / excuse request submitted.');
+                        setLeaveForm((p) => ({ ...p, reason: '' }));
+                        await loadAll();
+                      } catch (err) {
+                        setBannerError((err as Error).message);
+                      }
+                    }}
+                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-3"
+                  >
+                    <h2 className="font-display text-base font-bold">Submit Student Absence / Excuse Request</h2>
+                    <div className="grid grid-cols-2 gap-2">
+                      <select
+                        required
+                        value={leaveForm.studentId}
+                        onChange={(e) => setLeaveForm({ ...leaveForm, studentId: e.target.value })}
+                        className="px-2.5 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      >
+                        <option value="">Select Child...</option>
+                        {students.map((st) => (
+                          <option key={st.id} value={st.id}>
+                            {st.full_name}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        value={leaveForm.leaveType}
+                        onChange={(e) => setLeaveForm({ ...leaveForm, leaveType: e.target.value })}
+                        className="px-2.5 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      >
+                        <option value="MEDICAL">Medical Excuse</option>
+                        <option value="FAMILY">Family Matter</option>
+                        <option value="OFFICIAL">Official / Travel</option>
+                      </select>
+                      <input
+                        required
+                        type="date"
+                        value={leaveForm.startDate}
+                        onChange={(e) => setLeaveForm({ ...leaveForm, startDate: e.target.value })}
+                        className="px-2.5 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                      <input
+                        required
+                        type="date"
+                        value={leaveForm.endDate}
+                        onChange={(e) => setLeaveForm({ ...leaveForm, endDate: e.target.value })}
+                        className="px-2.5 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                    </div>
+                    <textarea
+                      required
+                      rows={2}
+                      placeholder="Explain reason..."
+                      value={leaveForm.reason}
+                      onChange={(e) => setLeaveForm({ ...leaveForm, reason: e.target.value })}
+                      className="w-full px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    />
+                    <button type="submit" className="px-4 py-2 rounded bg-[#0F2942] text-white font-semibold">
+                      Submit Request
+                    </button>
+                    {leaveRequests.length > 0 && (
+                      <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-1">
+                        {leaveRequests.map((lr) => (
+                          <div key={lr.id} className="flex justify-between">
+                            <span>
+                              {lr.student_name || 'Student'} · {lr.leave_type} ({lr.start_date})
+                            </span>
+                            <span className="font-mono font-bold">{lr.status}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </form>
+                </div>
+
+                <div className="grid lg:grid-cols-2 gap-6">
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-3">
+                    <h2 className="font-display text-base font-bold">Class Timetable ({timetableSlots.length})</h2>
+                    {timetableSlots.length === 0 ? (
+                      <p className="text-slate-500">No timetable periods assigned yet.</p>
+                    ) : (
+                      <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {timetableSlots.map((sl) => (
+                          <div key={sl.id} className="py-2 flex justify-between gap-2">
+                            <span>
+                              <strong>{sl.class_name}</strong> · Day {sl.day_of_week} · {sl.start_time}–{sl.end_time}
+                            </span>
+                            <span>
+                              {sl.subject_name} {sl.room_label ? `(${sl.room_label})` : ''}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-3">
+                    <h2 className="font-display text-base font-bold">School Events Calendar ({schoolEvents.length})</h2>
+                    {schoolEvents.length === 0 ? (
+                      <p className="text-slate-500">No upcoming events scheduled.</p>
+                    ) : (
+                      <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {schoolEvents.map((ev) => (
+                          <div key={ev.id} className="py-2">
+                            <p className="font-bold">
+                              {lang === 'fr' ? ev.title_fr || ev.title_en : ev.title_en} ·{' '}
+                              <span className="font-mono text-slate-500">{ev.start_date}</span>
+                            </p>
+                            {ev.location && <p className="text-slate-500">{ev.location}</p>}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {tab === 'messages' && (
+              <div className="space-y-6 text-xs">
+                <div>
+                  <h1 className="font-display text-2xl font-bold">Direct School Messaging</h1>
+                  <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
+                    Communicate directly with school teachers, principals, admissions officers, and bursars.
+                  </p>
+                </div>
+
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    try {
+                      await apiJson('/api/messages', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                          recipientUserId: msgForm.recipientUserId ? Number(msgForm.recipientUserId) : null,
+                          studentId: msgForm.studentId ? Number(msgForm.studentId) : null,
+                          subject: msgForm.subject,
+                          body: msgForm.body,
+                        }),
+                      });
+                      setBannerSuccess('Message sent to school staff.');
+                      setMsgForm((p) => ({ ...p, subject: '', body: '' }));
+                      await loadAll();
+                    } catch (err) {
+                      setBannerError((err as Error).message);
+                    }
+                  }}
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-3"
                 >
-                  Save Preferences
-                </button>
-              </form>
+                  <div className="grid sm:grid-cols-3 gap-2">
+                    <select
+                      value={msgForm.recipientUserId}
+                      onChange={(e) => setMsgForm({ ...msgForm, recipientUserId: e.target.value })}
+                      className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    >
+                      <option value="">School Administration Office</option>
+                      {contacts.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.full_name} ({c.role.replace(/_/g, ' ')})
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={msgForm.studentId}
+                      onChange={(e) => setMsgForm({ ...msgForm, studentId: e.target.value })}
+                      className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    >
+                      <option value="">Regarding Child (optional)</option>
+                      {students.map((st) => (
+                        <option key={st.id} value={st.id}>
+                          {st.full_name}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      required
+                      placeholder="Subject"
+                      value={msgForm.subject}
+                      onChange={(e) => setMsgForm({ ...msgForm, subject: e.target.value })}
+                      className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    />
+                  </div>
+                  <textarea
+                    required
+                    rows={3}
+                    placeholder="Write your inquiry or note..."
+                    value={msgForm.body}
+                    onChange={(e) => setMsgForm({ ...msgForm, body: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  />
+                  <button type="submit" className="px-4 py-2 rounded-lg bg-[#0F2942] text-white font-semibold">
+                    Send Message
+                  </button>
+                </form>
+
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-3">
+                  <h2 className="font-display text-base font-bold">Messages ({messages.length})</h2>
+                  {messages.length === 0 ? (
+                    <p className="text-slate-500">No messages yet.</p>
+                  ) : (
+                    messages.map((m) => (
+                      <div key={m.id} className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 space-y-1">
+                        <div className="flex flex-wrap justify-between gap-2">
+                          <span className="font-bold text-sm">{m.subject}</span>
+                          <span className="font-mono text-slate-500">
+                            {m.sender_name} → {m.recipient_name || 'School'} · {m.created_at.slice(0, 16)}
+                          </span>
+                        </div>
+                        <p className="text-slate-700 dark:text-slate-300 whitespace-pre-line">{m.body}</p>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+
+            {tab === 'settings' && (
+              <div className="space-y-6">
+                <form
+                  onSubmit={savePreferences}
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 max-w-xl space-y-4 text-sm"
+                >
+                  <h1 className="font-display text-xl font-bold">Communication &amp; Reminder Preferences</h1>
+                  <p className="text-xs text-slate-500">
+                    Manage automated Email and WhatsApp installment reminder preferences. Contractual financial notifications remain active.
+                  </p>
+                  <label className="flex items-center gap-2.5">
+                    <input
+                      type="checkbox"
+                      checked={prefs.emailReminders}
+                      onChange={(e) => setPrefs({ ...prefs, emailReminders: e.target.checked })}
+                    />
+                    <span>Receive scheduled installment reminders via Email</span>
+                  </label>
+                  <label className="flex items-center gap-2.5">
+                    <input
+                      type="checkbox"
+                      checked={prefs.whatsappReminders}
+                      onChange={(e) => setPrefs({ ...prefs, whatsappReminders: e.target.checked })}
+                    />
+                    <span>Receive scheduled installment reminders via WhatsApp</span>
+                  </label>
+                  <label className="flex items-center gap-2.5">
+                    <input
+                      type="checkbox"
+                      checked={prefs.academicAlerts}
+                      onChange={(e) => setPrefs({ ...prefs, academicAlerts: e.target.checked })}
+                    />
+                    <span>Receive academic report card &amp; admission notifications</span>
+                  </label>
+                  <button
+                    type="submit"
+                    className="px-5 py-2 rounded-lg bg-[#0F2942] text-white font-semibold hover:bg-[#163A5C]"
+                  >
+                    Save Preferences
+                  </button>
+                </form>
+
+                <ChangePasswordCard
+                  lang={lang}
+                  onSuccess={(msg) => setBannerSuccess(msg)}
+                  onError={(err) => setBannerError(err)}
+                />
+              </div>
             )}
           </>
         )}

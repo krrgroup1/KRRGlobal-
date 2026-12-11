@@ -1,0 +1,34 @@
+# KRR GLOBAL — InfinityFree (.htaccess for htdocs/ with open_basedir protection)
+
+DirectoryIndex index.php index.html
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteBase /
+
+    # Pass Authorization: Bearer headers through Apache/FastCGI on shared hosting
+    RewriteCond %{HTTP:Authorization} .
+    RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+    # Proxy-safe HTTPS redirect (prevents Cloudflare / shared SSL redirect loops)
+    RewriteCond %{HTTPS} !=on
+    RewriteCond %{HTTP:X-Forwarded-Proto} !https
+    RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
+    # Block ALL direct HTTP access to internal core, private storage, DB files, and configs inside htdocs/
+    RewriteRule ^(krr_core|private_storage|src|database|config|server|data|backups|vendor|node_modules)(/|$) - [F,L,NC]
+    RewriteRule (^|/)\.(env|git|htaccess|htpasswd) - [F,L,NC]
+    RewriteRule \.(sql|sqlite|db|db-wal|db-shm|log|bak|lock|json|md)$ - [F,L,NC]
+
+    # Serve existing static frontend files (assets/, favicon, robots.txt) directly
+    RewriteCond %{REQUEST_FILENAME} -f [OR]
+    RewriteCond %{REQUEST_FILENAME} -d
+    RewriteRule ^ - [L]
+
+    # Route clean SPA paths & /api/* endpoints through PHP front controller
+    RewriteRule ^ index.php [L,QSA]
+</IfModule>
+
+<FilesMatch "^(\.env.*|composer\.(json|lock)|package(-lock)?\.json|.*\.sql|.*\.db.*)$">
+    Require all denied
+</FilesMatch>

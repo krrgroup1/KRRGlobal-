@@ -14,8 +14,18 @@ export const RECEIPTS_DIR = path.join(STORAGE_BASE_DIR, 'receipts');
 export const BRANDING_DIR = path.join(STORAGE_BASE_DIR, 'branding');
 export const SIGNATURES_DIR = path.join(STORAGE_BASE_DIR, 'signatures');
 export const SCANNER_DIR = path.join(STORAGE_BASE_DIR, 'scanner_uploads');
+export const SAAS_PROOFS_DIR = path.join(STORAGE_BASE_DIR, 'saas_proofs');
 
-for (const dir of [STORAGE_BASE_DIR, DOCUMENTS_DIR, PROOFS_DIR, RECEIPTS_DIR, BRANDING_DIR, SIGNATURES_DIR, SCANNER_DIR]) {
+for (const dir of [
+  STORAGE_BASE_DIR,
+  DOCUMENTS_DIR,
+  PROOFS_DIR,
+  RECEIPTS_DIR,
+  BRANDING_DIR,
+  SIGNATURES_DIR,
+  SCANNER_DIR,
+  SAAS_PROOFS_DIR,
+]) {
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
   }
@@ -1140,6 +1150,7 @@ export function initializeDatabase(): void {
   ensureColumn('students', 'trade_id', 'INTEGER REFERENCES technical_trades(id) ON DELETE SET NULL');
   ensureColumn('students', 'stream_id', 'INTEGER REFERENCES education_streams(id) ON DELETE SET NULL');
   ensureColumn('students', 'curriculum_version_id', 'INTEGER REFERENCES curriculum_versions(id) ON DELETE SET NULL');
+  ensureColumn('students', 'user_id', 'INTEGER REFERENCES users(id) ON DELETE SET NULL');
 
   ensureColumn('student_fee_snapshots', 'trade_id', 'INTEGER REFERENCES technical_trades(id) ON DELETE SET NULL');
   ensureColumn('student_fee_snapshots', 'stream_id', 'INTEGER REFERENCES education_streams(id) ON DELETE SET NULL');
@@ -1161,6 +1172,665 @@ export function initializeDatabase(): void {
   ensureColumn('official_receipts', 'document_sha256', "TEXT DEFAULT ''");
   ensureColumn('official_receipts', 'signature_config_version', 'INTEGER DEFAULT 1');
 
+  // Migration 003: Operations, HR, Timetable, Events, Leave, Discipline, Messaging, Student Portal, and Configurable Campus Modules
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS password_reset_tokens (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      token_hash TEXT NOT NULL UNIQUE,
+      expires_at TEXT NOT NULL,
+      used_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS departments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      code TEXT NOT NULL,
+      name_en TEXT NOT NULL,
+      name_fr TEXT DEFAULT '',
+      head_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(school_id, code)
+    );
+
+    CREATE TABLE IF NOT EXISTS staff_profiles (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+      department_id INTEGER REFERENCES departments(id) ON DELETE SET NULL,
+      staff_code TEXT DEFAULT '',
+      job_title TEXT DEFAULT '',
+      employment_type TEXT NOT NULL DEFAULT 'FULL_TIME',
+      employment_status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (employment_status IN ('ACTIVE', 'ON_LEAVE', 'SUSPENDED', 'INACTIVE')),
+      hire_date TEXT DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS staff_attendance (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      attendance_date TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('PRESENT', 'ABSENT', 'LATE', 'ON_LEAVE')),
+      note TEXT DEFAULT '',
+      recorded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(school_id, user_id, attendance_date)
+    );
+
+    CREATE TABLE IF NOT EXISTS leave_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      requester_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      student_id INTEGER REFERENCES students(id) ON DELETE CASCADE,
+      leave_type TEXT NOT NULL DEFAULT 'MEDICAL',
+      start_date TEXT NOT NULL,
+      end_date TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED')),
+      reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      reviewed_at TEXT,
+      review_note TEXT DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS timetable_slots (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      academic_year_id INTEGER REFERENCES academic_years(id) ON DELETE CASCADE,
+      class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+      subject_id INTEGER NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+      teacher_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      day_of_week INTEGER NOT NULL CHECK (day_of_week BETWEEN 1 AND 7),
+      start_time TEXT NOT NULL,
+      end_time TEXT NOT NULL,
+      room_label TEXT DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS school_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      title_en TEXT NOT NULL,
+      title_fr TEXT DEFAULT '',
+      event_type TEXT NOT NULL DEFAULT 'ACADEMIC',
+      start_date TEXT NOT NULL,
+      end_date TEXT DEFAULT '',
+      location TEXT DEFAULT '',
+      description TEXT DEFAULT '',
+      is_public INTEGER NOT NULL DEFAULT 1,
+      created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS disciplinary_records (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+      incident_date TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'CONDUCT',
+      severity TEXT NOT NULL DEFAULT 'LOW' CHECK (severity IN ('LOW', 'MODERATE', 'HIGH')),
+      description TEXT NOT NULL,
+      action_taken TEXT DEFAULT '',
+      parent_notified INTEGER NOT NULL DEFAULT 0,
+      recorded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS portal_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      sender_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      recipient_user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+      student_id INTEGER REFERENCES students(id) ON DELETE SET NULL,
+      subject TEXT NOT NULL,
+      body TEXT NOT NULL,
+      is_read INTEGER NOT NULL DEFAULT 0,
+      read_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS school_module_settings (
+      school_id INTEGER PRIMARY KEY REFERENCES schools(id) ON DELETE CASCADE,
+      library_enabled INTEGER NOT NULL DEFAULT 1,
+      resources_enabled INTEGER NOT NULL DEFAULT 1,
+      transport_enabled INTEGER NOT NULL DEFAULT 1,
+      boarding_enabled INTEGER NOT NULL DEFAULT 1,
+      messaging_enabled INTEGER NOT NULL DEFAULT 1,
+      timetable_enabled INTEGER NOT NULL DEFAULT 1,
+      hr_attendance_enabled INTEGER NOT NULL DEFAULT 1,
+      updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS library_books (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      author TEXT DEFAULT '',
+      isbn TEXT DEFAULT '',
+      category TEXT DEFAULT 'General',
+      copies_total INTEGER NOT NULL DEFAULT 1 CHECK (copies_total >= 0),
+      copies_available INTEGER NOT NULL DEFAULT 1 CHECK (copies_available >= 0),
+      shelf_code TEXT DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS library_loans (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      book_id INTEGER NOT NULL REFERENCES library_books(id) ON DELETE CASCADE,
+      student_id INTEGER REFERENCES students(id) ON DELETE CASCADE,
+      borrower_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      borrowed_at TEXT NOT NULL DEFAULT (datetime('now')),
+      due_date TEXT NOT NULL,
+      returned_at TEXT,
+      status TEXT NOT NULL DEFAULT 'BORROWED' CHECK (status IN ('BORROWED', 'RETURNED', 'OVERDUE')),
+      issued_by INTEGER REFERENCES users(id) ON DELETE SET NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS school_resources (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      class_id INTEGER REFERENCES classes(id) ON DELETE SET NULL,
+      subject_id INTEGER REFERENCES subjects(id) ON DELETE SET NULL,
+      title TEXT NOT NULL,
+      resource_type TEXT NOT NULL DEFAULT 'STUDY_GUIDE',
+      url_or_ref TEXT NOT NULL,
+      description TEXT DEFAULT '',
+      is_public INTEGER NOT NULL DEFAULT 0,
+      uploaded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS transport_routes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      route_name TEXT NOT NULL,
+      driver_name TEXT DEFAULT '',
+      driver_phone TEXT DEFAULT '',
+      vehicle_plate TEXT DEFAULT '',
+      annual_fee REAL NOT NULL DEFAULT 0 CHECK (annual_fee >= 0),
+      stops_summary TEXT DEFAULT '',
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS transport_allocations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      route_id INTEGER NOT NULL REFERENCES transport_routes(id) ON DELETE CASCADE,
+      student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+      pickup_stop TEXT DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'INACTIVE')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(school_id, student_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS boarding_allocations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+      dormitory_name TEXT NOT NULL,
+      room_number TEXT NOT NULL,
+      bed_number TEXT DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'VACATED')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(school_id, student_id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_students_user ON students(school_id, user_id);
+    CREATE INDEX IF NOT EXISTS idx_timetable_class ON timetable_slots(school_id, class_id, day_of_week);
+    CREATE INDEX IF NOT EXISTS idx_events_school ON school_events(school_id, start_date);
+    CREATE INDEX IF NOT EXISTS idx_messages_participants ON portal_messages(school_id, sender_user_id, recipient_user_id);
+    CREATE INDEX IF NOT EXISTS idx_leave_school ON leave_requests(school_id, status);
+    CREATE INDEX IF NOT EXISTS idx_disciplinary_student ON disciplinary_records(school_id, student_id);
+
+    -- Migration 004: SaaS Multi-Tenant Subscriptions, Platform Config & Controlled Onboarding
+    CREATE TABLE IF NOT EXISTS saas_subscription_plans (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      code TEXT NOT NULL UNIQUE,
+      name_en TEXT NOT NULL,
+      name_fr TEXT NOT NULL DEFAULT '',
+      description_en TEXT NOT NULL DEFAULT '',
+      description_fr TEXT NOT NULL DEFAULT '',
+      billing_period TEXT NOT NULL DEFAULT 'ANNUAL' CHECK (billing_period IN ('MONTHLY', 'TERMLY', 'ANNUAL', 'CUSTOM')),
+      duration_days INTEGER NOT NULL DEFAULT 365 CHECK (duration_days > 0),
+      price REAL NOT NULL DEFAULT 0 CHECK (price >= 0),
+      currency TEXT NOT NULL DEFAULT 'XAF',
+      max_students INTEGER NOT NULL DEFAULT 500 CHECK (max_students > 0),
+      max_staff INTEGER NOT NULL DEFAULT 50 CHECK (max_staff > 0),
+      storage_limit_mb INTEGER NOT NULL DEFAULT 2048 CHECK (storage_limit_mb > 0),
+      allowed_modules_json TEXT NOT NULL DEFAULT '{"library":true,"resources":true,"transport":true,"boarding":true,"messaging":true,"timetable":true,"hr_attendance":true}',
+      features_json TEXT NOT NULL DEFAULT '[]',
+      trial_enabled INTEGER NOT NULL DEFAULT 0,
+      trial_days INTEGER NOT NULL DEFAULT 0,
+      grace_period_days INTEGER NOT NULL DEFAULT 7,
+      expired_mode TEXT NOT NULL DEFAULT 'READ_ONLY' CHECK (expired_mode IN ('READ_ONLY', 'SUSPENDED')),
+      allow_upgrade INTEGER NOT NULL DEFAULT 1,
+      allow_downgrade INTEGER NOT NULL DEFAULT 1,
+      is_featured INTEGER NOT NULL DEFAULT 0,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      sort_order INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS saas_platform_settings (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      -- A. SaaS Settings
+      platform_name TEXT NOT NULL DEFAULT 'KRR GLOBAL',
+      platform_tagline_en TEXT NOT NULL DEFAULT 'Simplifying Education Administration. Connecting Schools, Parents and Students.',
+      platform_tagline_fr TEXT NOT NULL DEFAULT 'Simplifier l’administration scolaire. Connecter écoles, parents et élèves.',
+      company_legal_name TEXT NOT NULL DEFAULT 'KRR GLOBAL Education Systems',
+      support_email TEXT NOT NULL DEFAULT 'support@krrglobal.com',
+      support_phone TEXT NOT NULL DEFAULT '+237 600 000 000',
+      company_address TEXT NOT NULL DEFAULT 'Douala, Cameroon',
+      registration_enabled INTEGER NOT NULL DEFAULT 1,
+      default_currency TEXT NOT NULL DEFAULT 'XAF',
+      default_duration_days INTEGER NOT NULL DEFAULT 365,
+      -- B. Subscription Settings
+      auto_expire_enabled INTEGER NOT NULL DEFAULT 1,
+      default_grace_days INTEGER NOT NULL DEFAULT 7,
+      trial_policy_note TEXT NOT NULL DEFAULT 'Optional evaluation trials may be configured per subscription plan.',
+      upgrade_policy_note TEXT NOT NULL DEFAULT 'Schools may upgrade or renew their active subscription by submitting verified Mobile Money proof.',
+      -- C. Payment Settings
+      mtn_momo_enabled INTEGER NOT NULL DEFAULT 1,
+      mtn_momo_number TEXT NOT NULL DEFAULT '+237 670 000 100',
+      mtn_momo_account_name TEXT NOT NULL DEFAULT 'KRR GLOBAL SaaS Subscriptions',
+      mtn_momo_instructions TEXT NOT NULL DEFAULT 'Dial *126#, transfer the exact subscription amount to the official KRR GLOBAL MTN MoMo number, keep your transaction reference ID, and upload your confirmation screenshot.',
+      orange_money_enabled INTEGER NOT NULL DEFAULT 1,
+      orange_money_number TEXT NOT NULL DEFAULT '+237 690 000 200',
+      orange_money_account_name TEXT NOT NULL DEFAULT 'KRR GLOBAL SaaS Subscriptions',
+      orange_money_instructions TEXT NOT NULL DEFAULT 'Dial #150#, transfer the exact subscription amount to the official KRR GLOBAL Orange Money number, keep your transaction reference ID, and upload your confirmation screenshot.',
+      accepted_currencies_json TEXT NOT NULL DEFAULT '["XAF"]',
+      require_proof_upload INTEGER NOT NULL DEFAULT 1,
+      require_transaction_ref INTEGER NOT NULL DEFAULT 1,
+      payment_alert_email TEXT NOT NULL DEFAULT 'billing@krrglobal.com',
+      -- D. School Registration Settings
+      required_fields_json TEXT NOT NULL DEFAULT '["schoolName","schoolType","country","city","schoolPhone","adminFullName","adminEmail","adminPhone","password"]',
+      required_docs_json TEXT NOT NULL DEFAULT '["PAYMENT_PROOF"]',
+      require_admin_approval INTEGER NOT NULL DEFAULT 1,
+      email_app_submitted_tpl TEXT NOT NULL DEFAULT 'We have received your school onboarding application ({applicationNumber}). Please complete Mobile Money payment and upload proof to proceed.',
+      email_more_info_tpl TEXT NOT NULL DEFAULT 'Additional verification details are requested for application {applicationNumber}: {note}',
+      email_rejected_tpl TEXT NOT NULL DEFAULT 'Your subscription payment verification for {applicationNumber} could not be confirmed: {note}',
+      email_activated_tpl TEXT NOT NULL DEFAULT 'Congratulations! {schoolName} is now active on KRR GLOBAL. Sign in at {loginUrl} using your administrator email.',
+      -- E. Public Website & SEO Settings
+      hero_headline_en TEXT NOT NULL DEFAULT 'Complete School Management, Admissions & Verified Fee Administration Platform',
+      hero_headline_fr TEXT NOT NULL DEFAULT 'Plateforme Complète de Gestion Scolaire, Admissions et Paiements Vérifiés',
+      hero_subheadline_en TEXT NOT NULL DEFAULT 'Empower your institution with online child registration, Anglophone & Francophone academic management, transparent tuition tracking, MTN MoMo & Orange Money verification, and QR-secured official PDF receipts.',
+      hero_subheadline_fr TEXT NOT NULL DEFAULT 'Dotez votre établissement d’inscriptions en ligne, d’une gestion académique anglophone et francophone, du suivi des frais de scolarité et de reçus PDF officiels vérifiés par QR.',
+      overview_title_en TEXT NOT NULL DEFAULT 'Built for Modern African & International Schools',
+      overview_title_fr TEXT NOT NULL DEFAULT 'Conçu pour les Écoles Modernes',
+      overview_body_en TEXT NOT NULL DEFAULT 'KRR GLOBAL unifies school administration, parent engagement, bursary accountability, and student records in one secure multi-tenant cloud workspace.',
+      overview_body_fr TEXT NOT NULL DEFAULT 'KRR GLOBAL unifie administration scolaire, portail parents, économat vérifié et dossiers élèves dans un espace sécurisé multi-établissements.',
+      features_json TEXT NOT NULL DEFAULT '[]',
+      benefits_json TEXT NOT NULL DEFAULT '[]',
+      onboarding_steps_json TEXT NOT NULL DEFAULT '[]',
+      payment_explanation_en TEXT NOT NULL DEFAULT 'School subscriptions are activated via verified local MTN Mobile Money and Orange Money transfers. Submit your payment reference and proof screenshot for manual verification by KRR GLOBAL billing administrators—no automatic charges or unverified self-activations.',
+      payment_explanation_fr TEXT NOT NULL DEFAULT 'Les abonnements scolaires sont activés par transfert local vérifié MTN Mobile Money ou Orange Money. Soumettez la référence et la capture d’écran pour validation manuelle par l’administrateur KRR GLOBAL.',
+      faqs_json TEXT NOT NULL DEFAULT '[]',
+      visible_sections_json TEXT NOT NULL DEFAULT '{"overview":true,"features":true,"benefits":true,"pricing":true,"onboarding":true,"payment_guide":true,"faq":true,"contact":true,"verify":true,"schools_directory":false}',
+      about_content_en TEXT NOT NULL DEFAULT 'KRR GLOBAL is an enterprise multi-tenant school management SaaS platform engineered to eliminate queues, manual receipt fraud, and fragmented academic tracking.',
+      about_content_fr TEXT NOT NULL DEFAULT 'KRR GLOBAL est une plateforme SaaS de gestion scolaire multi-établissements conçue pour éliminer les files d’attente, la fraude documentaire et la gestion manuelle.',
+      privacy_policy_en TEXT NOT NULL DEFAULT 'KRR GLOBAL processes school, parent, student, and payment verification records strictly for authorized educational administration. Payment proofs and school documents are stored in access-controlled private storage and never sold or publicly indexed.',
+      privacy_policy_fr TEXT NOT NULL DEFAULT 'KRR GLOBAL traite les données scolaires et justificatifs de paiement uniquement pour l’administration éducative autorisée.',
+      terms_content_en TEXT NOT NULL DEFAULT 'School subscriptions are provisioned per approved institution under the selected plan limits and billing duration. Accounts remain pending until payment verification is confirmed by a Platform Super Administrator.',
+      terms_content_fr TEXT NOT NULL DEFAULT 'Les abonnements sont activés par établissement selon le forfait choisi après vérification effective du paiement par le Super Administrateur.',
+      payment_policy_en TEXT NOT NULL DEFAULT 'All SaaS school subscription payments via MTN MoMo or Orange Money require valid transaction references and verifiable proof uploads. Rejected submissions include documented reasons so schools may resubmit corrected evidence.',
+      payment_policy_fr TEXT NOT NULL DEFAULT 'Tout paiement d’abonnement via MTN MoMo ou Orange Money exige une référence de transaction valide et une preuve vérifiable.',
+      cookie_notice_en TEXT NOT NULL DEFAULT 'Essential cookies and local storage are used strictly for session security, language selection, and theme preferences.',
+      cookie_notice_fr TEXT NOT NULL DEFAULT 'Des cookies essentiels sont utilisés pour la sécurité de session, la langue et le thème.',
+      cookie_consent_enabled INTEGER NOT NULL DEFAULT 1,
+      seo_title TEXT NOT NULL DEFAULT 'KRR GLOBAL – School Management SaaS Platform & Mobile Money Billing',
+      seo_meta_description TEXT NOT NULL DEFAULT 'All-in-one multi-tenant school management SaaS platform for admissions, report cards, tuition tracking, MTN MoMo & Orange Money verification, and official PDF receipts.',
+      seo_keywords TEXT NOT NULL DEFAULT 'school management software, school fees payment, MTN MoMo school billing, Orange Money tuition, bilingual academic system, KRR GLOBAL',
+      canonical_base_url TEXT NOT NULL DEFAULT '',
+      og_title TEXT NOT NULL DEFAULT 'KRR GLOBAL – School Management SaaS Platform',
+      og_description TEXT NOT NULL DEFAULT 'Manage admissions, bilingual academics, school fee installments, and official QR-verified receipts.',
+      og_image_url TEXT NOT NULL DEFAULT '',
+      robots_directive TEXT NOT NULL DEFAULT 'index, follow',
+      sitemap_enabled INTEGER NOT NULL DEFAULT 1,
+      adsense_publisher_id TEXT NOT NULL DEFAULT '',
+      adsense_enabled INTEGER NOT NULL DEFAULT 0,
+      footer_copyright TEXT NOT NULL DEFAULT 'KRR GLOBAL. All rights reserved.',
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS saas_school_applications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      application_number TEXT NOT NULL UNIQUE,
+      plan_id INTEGER NOT NULL REFERENCES saas_subscription_plans(id),
+      billing_period TEXT NOT NULL DEFAULT 'ANNUAL',
+      school_name TEXT NOT NULL,
+      school_type TEXT NOT NULL DEFAULT 'BILINGUAL_SECONDARY',
+      registration_number TEXT DEFAULT '',
+      country TEXT NOT NULL DEFAULT 'CM',
+      city TEXT NOT NULL DEFAULT '',
+      address TEXT DEFAULT '',
+      school_phone TEXT NOT NULL DEFAULT '',
+      school_email TEXT NOT NULL DEFAULT '',
+      currency TEXT NOT NULL DEFAULT 'XAF',
+      admin_full_name TEXT NOT NULL,
+      admin_email TEXT NOT NULL,
+      admin_phone TEXT NOT NULL DEFAULT '',
+      admin_password_hash TEXT NOT NULL,
+      language TEXT NOT NULL DEFAULT 'en',
+      extra_fields_json TEXT NOT NULL DEFAULT '{}',
+      status TEXT NOT NULL DEFAULT 'PENDING_PAYMENT' CHECK (
+        status IN (
+          'DRAFT',
+          'SUBMITTED',
+          'PENDING_PAYMENT',
+          'PAYMENT_UNDER_REVIEW',
+          'ADDITIONAL_INFO_REQUIRED',
+          'PAYMENT_REJECTED',
+          'APPROVED',
+          'ACTIVE',
+          'SUSPENDED',
+          'EXPIRED'
+        )
+      ),
+      assigned_school_id INTEGER REFERENCES schools(id) ON DELETE SET NULL,
+      admin_notes TEXT DEFAULT '',
+      info_request_message TEXT DEFAULT '',
+      rejection_reason TEXT DEFAULT '',
+      reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      reviewed_at TEXT,
+      activated_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS saas_application_documents (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      application_id INTEGER NOT NULL REFERENCES saas_school_applications(id) ON DELETE CASCADE,
+      doc_type TEXT NOT NULL DEFAULT 'AUTHORIZATION_LETTER',
+      original_filename TEXT NOT NULL,
+      stored_filename TEXT NOT NULL,
+      mime_type TEXT NOT NULL,
+      size_bytes INTEGER NOT NULL,
+      sha256 TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS saas_payment_submissions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      submission_ref TEXT NOT NULL UNIQUE,
+      application_id INTEGER REFERENCES saas_school_applications(id) ON DELETE CASCADE,
+      school_id INTEGER REFERENCES schools(id) ON DELETE CASCADE,
+      plan_id INTEGER NOT NULL REFERENCES saas_subscription_plans(id),
+      purpose TEXT NOT NULL DEFAULT 'NEW_SCHOOL' CHECK (purpose IN ('NEW_SCHOOL', 'RENEWAL', 'UPGRADE', 'DOWNGRADE')),
+      payment_method TEXT NOT NULL CHECK (payment_method IN ('MTN_MOMO', 'ORANGE_MONEY')),
+      amount_submitted REAL NOT NULL CHECK (amount_submitted > 0),
+      currency TEXT NOT NULL DEFAULT 'XAF',
+      transaction_ref TEXT NOT NULL,
+      payment_date TEXT NOT NULL DEFAULT '',
+      sender_number TEXT NOT NULL DEFAULT '',
+      notes TEXT DEFAULT '',
+      proof_stored_filename TEXT NOT NULL DEFAULT '',
+      proof_original_filename TEXT NOT NULL DEFAULT '',
+      proof_mime_type TEXT NOT NULL DEFAULT '',
+      proof_size_bytes INTEGER NOT NULL DEFAULT 0,
+      proof_sha256 TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'PENDING_REVIEW' CHECK (status IN ('PENDING_REVIEW', 'APPROVED', 'REJECTED', 'ADDITIONAL_INFO_REQUIRED')),
+      confirmed_amount REAL,
+      reviewer_notes TEXT DEFAULT '',
+      verified_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      verified_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS saas_subscription_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      plan_id INTEGER REFERENCES saas_subscription_plans(id) ON DELETE SET NULL,
+      previous_plan_id INTEGER REFERENCES saas_subscription_plans(id) ON DELETE SET NULL,
+      action TEXT NOT NULL CHECK (action IN ('ACTIVATED', 'RENEWED', 'UPGRADED', 'DOWNGRADED', 'SUSPENDED', 'EXTENDED', 'EXPIRED', 'REACTIVATED')),
+      starts_at TEXT,
+      ends_at TEXT,
+      notes TEXT DEFAULT '',
+      actor_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_saas_apps_email_status ON saas_school_applications(admin_email, status);
+    CREATE INDEX IF NOT EXISTS idx_saas_pay_status ON saas_payment_submissions(status, created_at);
+    CREATE INDEX IF NOT EXISTS idx_saas_sub_history_school ON saas_subscription_history(school_id, created_at);
+  `);
+
+  ensureColumn('school_subscriptions', 'plan_id', 'INTEGER');
+  ensureColumn('school_subscriptions', 'grace_ends_at', 'TEXT');
+  ensureColumn('school_subscriptions', 'max_staff', 'INTEGER NOT NULL DEFAULT 50');
+  ensureColumn('school_subscriptions', 'storage_limit_mb', 'INTEGER NOT NULL DEFAULT 2048');
+  ensureColumn('school_subscriptions', 'allowed_modules_json', "TEXT DEFAULT '{}'");
+  ensureColumn('school_subscriptions', 'expired_mode', "TEXT NOT NULL DEFAULT 'READ_ONLY'");
+  ensureColumn('school_subscriptions', 'updated_at', "TEXT DEFAULT ''");
+
+  // Seed default SaaS subscription plans ONLY when catalog is empty (preserves any admin customizations)
+  const planCount = (db.prepare(`SELECT COUNT(*) AS cnt FROM saas_subscription_plans`).get() as { cnt: number }).cnt;
+  if (planCount === 0) {
+    const insertPlan = db.prepare(
+      `INSERT INTO saas_subscription_plans (
+        code, name_en, name_fr, description_en, description_fr, billing_period, duration_days,
+        price, currency, max_students, max_staff, storage_limit_mb, allowed_modules_json,
+        features_json, trial_enabled, trial_days, grace_period_days, expired_mode,
+        allow_upgrade, allow_downgrade, is_featured, is_active, sort_order
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    insertPlan.run(
+      'STARTER',
+      'Starter Campus',
+      'Forfait Démarrage',
+      'Essential online admissions, fee invoices, Mobile Money proof verification, and official PDF receipts for growing schools.',
+      'Inscriptions en ligne, facturation des frais, vérification Mobile Money et reçus PDF officiels.',
+      'ANNUAL',
+      365,
+      120000,
+      'XAF',
+      350,
+      35,
+      1024,
+      JSON.stringify({ library: false, resources: true, transport: false, boarding: false, messaging: true, timetable: true, hr_attendance: true }),
+      JSON.stringify([
+        'Up to 350 active students & 35 staff',
+        'Online Admissions + Document Uploads',
+        'MTN MoMo & Orange Money Verification',
+        'Official A4 QR-Verified PDF Receipts',
+        'Bilingual English & French Portals',
+      ]),
+      0,
+      0,
+      7,
+      'READ_ONLY',
+      1,
+      0,
+      0,
+      1,
+      1
+    );
+    insertPlan.run(
+      'STANDARD_BILINGUAL',
+      'Standard Bilingual',
+      'Standard Bilingue',
+      'Complete Anglophone & Francophone General + Technical education management, report card scanner, HR, and parent/student portals.',
+      'Gestion complète bilingue général & technique, scanner de bulletins, RH et portails parents/élèves.',
+      'ANNUAL',
+      365,
+      250000,
+      'XAF',
+      1200,
+      120,
+      5120,
+      JSON.stringify({ library: true, resources: true, transport: true, boarding: true, messaging: true, timetable: true, hr_attendance: true }),
+      JSON.stringify([
+        'Up to 1,200 students & 120 staff',
+        'Anglophone & Francophone General + Technical Trades',
+        'Anti-Fraud Report Card Scanner & OCR',
+        'Installments, Fee Adjustments & Automated Reminders',
+        'Student Portal, Timetable, Attendance & Library',
+      ]),
+      1,
+      14,
+      10,
+      'READ_ONLY',
+      1,
+      1,
+      1,
+      1,
+      2
+    );
+    insertPlan.run(
+      'ENTERPRISE',
+      'Enterprise Multi-Campus',
+      'Entreprise Multi-Campus',
+      'High-capacity institutional plan with expanded student/staff quotas, full campus operations modules, and custom branding.',
+      'Forfait institutionnel haute capacité avec tous les modules campus, image de marque personnalisée et support prioritaire.',
+      'ANNUAL',
+      365,
+      480000,
+      'XAF',
+      5000,
+      400,
+      20480,
+      JSON.stringify({ library: true, resources: true, transport: true, boarding: true, messaging: true, timetable: true, hr_attendance: true }),
+      JSON.stringify([
+        'Up to 5,000 students & 400 staff',
+        '20 GB private document & receipt vault',
+        'Transport, Boarding, HR & Campus Messaging',
+        'Digital Admin Signatures & White-Label Microsite',
+        'Dedicated Billing & Priority Support',
+      ]),
+      0,
+      0,
+      14,
+      'READ_ONLY',
+      0,
+      1,
+      0,
+      1,
+      3
+    );
+  }
+
+  // Ensure singleton SaaS platform settings row exists and initialize default rich content once
+  db.prepare(`INSERT OR IGNORE INTO saas_platform_settings (id) VALUES (1)`).run();
+  const settingsRow = db.prepare(`SELECT features_json FROM saas_platform_settings WHERE id = 1`).get() as {
+    features_json: string;
+  };
+  if (!settingsRow.features_json || settingsRow.features_json === '[]') {
+    db.prepare(
+      `UPDATE saas_platform_settings SET
+        features_json = ?,
+        benefits_json = ?,
+        onboarding_steps_json = ?,
+        faqs_json = ?
+       WHERE id = 1`
+    ).run(
+      JSON.stringify([
+        {
+          title_en: 'Online Admissions & OCR Verification',
+          title_fr: 'Admissions en ligne & vérification OCR',
+          desc_en: 'Parents submit child applications, upload birth certificates and report cards, and track approval remotely.',
+          desc_fr: 'Les parents déposent les dossiers, pièces justificatives et bulletins en ligne et suivent chaque décision.',
+        },
+        {
+          title_en: 'Bilingual General & Technical Education',
+          title_fr: 'Systèmes Anglophone & Francophone',
+          desc_en: 'Full support for Year 1–7, Form 1–Upper Sixth, 6ème–Terminale, technical trades, streams, and grading.',
+          desc_fr: 'Prise en charge complète de la 6ème à la Terminale, Year 1–7, Form 1–Upper Sixth, filières et spécialités techniques.',
+        },
+        {
+          title_en: 'Verified Mobile Money Bursary',
+          title_fr: 'Économat Mobile Money vérifié',
+          desc_en: 'Flexible fee schedules, installment tracking, MTN MoMo & Orange Money proof uploads, and strict bursar confirmation.',
+          desc_fr: 'Tranches de paiement, soumission de preuves MTN MoMo & Orange Money et validation stricte par l’économe.',
+        },
+        {
+          title_en: 'QR-Verified Official PDF Receipts',
+          title_fr: 'Reçus PDF officiels avec QR code',
+          desc_en: 'Digitally signed A4 bilingual receipts generated on confirmation with instant public authenticity lookup.',
+          desc_fr: 'Reçus A4 bilingues avec signature numérique et vérification publique instantanée par QR code.',
+        },
+        {
+          title_en: 'Anti-Fraud Report Card Scanner',
+          title_fr: 'Scanner anti-fraude de bulletins',
+          desc_en: 'Verify issued report cards against cryptographic hashes, arithmetic totals, and school stamps.',
+          desc_fr: 'Contrôle d’authenticité des bulletins par empreinte cryptographique, cohérence arithmétique et cachets.',
+        },
+        {
+          title_en: 'Complete School Operations & Portals',
+          title_fr: 'Portails Parents, Élèves & Personnel',
+          desc_en: 'Role-isolated workspaces for Principals, Bursars, Teachers, Admissions Officers, Parents, and Students.',
+          desc_fr: 'Espaces dédiés et sécurisés pour Direction, Économat, Enseignants, Parents et Élèves.',
+        },
+      ]),
+      JSON.stringify([
+        {
+          role_en: 'School Administrators & Owners',
+          role_fr: 'Promoteurs & Direction',
+          points_en: ['Complete multi-campus tenant isolation', 'Configurable academic structures & fee schedules', 'Real-time financial ledger & immutable audit trails'],
+          points_fr: ['Isolation stricte par établissement', 'Structures académiques et grilles tarifaires configurables', 'Journal financier temps réel et piste d’audit'],
+        },
+        {
+          role_en: 'Bursars & Accountants',
+          role_fr: 'Économes & Comptables',
+          points_en: ['Zero unverified balance changes', 'Side-by-side MoMo/OM proof & reference check', 'Automated installment payment reminders'],
+          points_fr: ['Aucune mise à jour de solde sans validation', 'Contrôle visuel des captures et références MoMo/OM', 'Rappels automatisés d’échéances'],
+        },
+        {
+          role_en: 'Teachers & Staff',
+          role_fr: 'Enseignants & Personnel',
+          points_en: ['Structured mark entry (CA, practicals, exams)', 'Class attendance & timetable scheduling', 'Automatic ranking & report card issuance'],
+          points_fr: ['Saisie structurée des notes (CC, TP, examens)', 'Appels quotidiens et emplois du temps', 'Calcul automatique des rangs et bulletins'],
+        },
+        {
+          role_en: 'Parents & Students',
+          role_fr: 'Parents & Élèves',
+          points_en: ['Zero physical queues for admissions or fees', 'Instant PDF receipts and attendance alerts', 'Access timetables, grades & study resources'],
+          points_fr: ['Fini les files d’attente pour inscriptions ou paiements', 'Reçus PDF officiels et suivi d’assiduité', 'Accès direct aux emplois du temps et notes'],
+        },
+      ]),
+      JSON.stringify([
+        { step: '01', title_en: 'Choose Subscription Plan', title_fr: 'Choisir un forfait', desc_en: 'Select Starter, Standard, or Enterprise based on your student capacity and campus modules.', desc_fr: 'Sélectionnez le forfait adapté à vos effectifs et modules.' },
+        { step: '02', title_en: 'Submit School Application', title_fr: 'Déposer la demande', desc_en: 'Enter official school details and prospective School Administrator credentials.', desc_fr: 'Renseignez les informations officielles de l’école et du compte administrateur.' },
+        { step: '03', title_en: 'Receive Payment Instructions', title_fr: 'Instructions de paiement', desc_en: 'View active KRR GLOBAL MTN MoMo or Orange Money receiving numbers and exact fee.', desc_fr: 'Consultez les numéros officiels MTN MoMo ou Orange Money de la plateforme.' },
+        { step: '04', title_en: 'Upload Payment Proof', title_fr: 'Téléverser la preuve', desc_en: 'Submit transaction reference ID, payment date, sender number, and screenshot/PDF proof.', desc_fr: 'Joignez la référence de transaction et la capture ou PDF justificatif.' },
+        { step: '05', title_en: 'Super Admin Verification', title_fr: 'Vérification Super Admin', desc_en: 'KRR GLOBAL billing administrators review your proof manually—never auto-approved.', desc_fr: 'Nos administrateurs vérifient manuellement votre preuve avant toute activation.' },
+        { step: '06', title_en: 'Tenant Provisioning', title_fr: 'Activation de l’espace', desc_en: 'Upon confirmation, your isolated school workspace, subscription limits, and admin login activate atomically.', desc_fr: 'Dès validation, votre établissement, vos quotas et votre accès administrateur sont activés.' },
+        { step: '07', title_en: 'Sign In & Launch', title_fr: 'Connexion & lancement', desc_en: 'Log in immediately to configure classes, fee schedules, staff, and invite parents.', desc_fr: 'Connectez-vous pour configurer vos classes, frais, équipes et accueillir vos parents.' },
+      ]),
+      JSON.stringify([
+        {
+          q_en: 'How long does school activation take after Mobile Money payment?',
+          q_fr: 'Combien de temps prend l’activation après le paiement Mobile Money ?',
+          a_en: 'Once you upload your MTN MoMo or Orange Money transaction reference and screenshot, our billing administrator verifies the transfer and activates your school tenant promptly.',
+          a_fr: 'Dès le dépôt de votre référence et capture MTN MoMo ou Orange Money, l’administrateur vérifie le transfert et active votre espace école sans délai.',
+        },
+        {
+          q_en: 'Can parents pay school fees in installments?',
+          q_fr: 'Les parents peuvent-ils régler les frais de scolarité par tranches ?',
+          a_en: 'Yes. Each school configures installment schedules, deadlines, minimum initial payments, and automated reminders per academic year or class.',
+          a_fr: 'Oui. Chaque établissement paramètre ses tranches, échéances, montants minimums et rappels automatiques.',
+        },
+        {
+          q_en: 'Is student and financial data separated between schools?',
+          q_fr: 'Les données sont-elles strictement isolées entre les écoles ?',
+          a_en: 'Strictly. Every database query, uploaded file, receipt, and user session is scoped to the authenticated school tenant with full audit logging.',
+          a_fr: 'Absolument. Chaque requête, document, reçu et session est cloisonné par établissement avec journal d’audit complet.',
+        },
+        {
+          q_en: 'How can anyone verify if a receipt or report card is genuine?',
+          q_fr: 'Comment vérifier l’authenticité d’un reçu ou d’un bulletin ?',
+          a_en: 'Every confirmed receipt and issued report card carries a unique verification code and QR code that can be checked publicly on the Verify page.',
+          a_fr: 'Chaque reçu confirmé et bulletin officiel dispose d’un code unique et d’un QR code vérifiables sur la page publique de vérification.',
+        },
+      ])
+    );
+  }
+
   // Non-destructive migration version ledger (never truncates or resets existing tables)
   db.exec(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -1179,6 +1849,107 @@ export function initializeDatabase(): void {
   recordMigration.run(
     '002_expanded_academics_fees_branding_scanner',
     'Bilingual Anglophone/Francophone pathways, trades, streams, curriculum, fee snapshots, signatures, branding, public CMS, and anti-fraud report card scanner'
+  );
+  recordMigration.run(
+    '003_operations_hr_portal_modules',
+    'Password reset tokens, HR departments/staff/attendance, leave requests, timetable, events, discipline, messaging, student portal user linkage, and configurable campus modules'
+  );
+  recordMigration.run(
+    '004_saas_subscriptions_onboarding',
+    'SaaS subscription plan catalog, singleton platform/SEO/payment configuration, 7-step school onboarding applications, manual Mobile Money proof verification, subscription history, and tenant limit enforcement'
+  );
+
+  // Migration 005: Teacher Management, Assessment Components, Submission Workflow & Digital Report Cards
+  ensureColumn('teacher_assignments', 'term', "TEXT NOT NULL DEFAULT 'ALL'");
+  ensureColumn('teacher_assignments', 'marks_deadline', "TEXT DEFAULT ''");
+  ensureColumn('teacher_assignments', 'notes', "TEXT DEFAULT ''");
+
+  ensureColumn('staff_profiles', 'qualifications', "TEXT DEFAULT ''");
+  ensureColumn('staff_profiles', 'specialization', "TEXT DEFAULT ''");
+
+  ensureColumn('academic_results', 'assessment_type', "TEXT NOT NULL DEFAULT 'TERM_COMPOSITE'");
+  ensureColumn('academic_results', 'class_test_score', 'REAL NOT NULL DEFAULT 0');
+  ensureColumn('academic_results', 'assignment_score', 'REAL NOT NULL DEFAULT 0');
+  ensureColumn('academic_results', 'max_score', 'REAL NOT NULL DEFAULT 20.0');
+  ensureColumn('academic_results', 'percentage', 'REAL NOT NULL DEFAULT 0.0');
+  ensureColumn('academic_results', 'assessment_date', "TEXT DEFAULT ''");
+  ensureColumn('academic_results', 'submission_status', "TEXT NOT NULL DEFAULT 'DRAFT'");
+  ensureColumn('academic_results', 'submitted_at', 'TEXT');
+  ensureColumn('academic_results', 'reviewed_by', 'INTEGER REFERENCES users(id) ON DELETE SET NULL');
+  ensureColumn('academic_results', 'reviewed_at', 'TEXT');
+  ensureColumn('academic_results', 'review_note', "TEXT DEFAULT ''");
+  ensureColumn('academic_results', 'updated_at', "TEXT DEFAULT ''");
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS student_assessments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+      academic_year_id INTEGER NOT NULL REFERENCES academic_years(id) ON DELETE CASCADE,
+      class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+      subject_id INTEGER NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+      teacher_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      term TEXT NOT NULL,
+      assessment_type TEXT NOT NULL CHECK (assessment_type IN (
+        'CONTINUOUS_ASSESSMENT',
+        'CLASS_TEST',
+        'ASSIGNMENT',
+        'PRACTICAL',
+        'EXAM',
+        'TERM_COMPOSITE'
+      )),
+      title TEXT NOT NULL DEFAULT '',
+      assessment_date TEXT NOT NULL DEFAULT '',
+      obtained_score REAL NOT NULL DEFAULT 0,
+      max_score REAL NOT NULL DEFAULT 20,
+      percentage REAL NOT NULL DEFAULT 0,
+      grade_letter TEXT NOT NULL DEFAULT '',
+      teacher_comment TEXT DEFAULT '',
+      submission_status TEXT NOT NULL DEFAULT 'DRAFT' CHECK (submission_status IN (
+        'DRAFT',
+        'SUBMITTED',
+        'APPROVED',
+        'RETURNED_FOR_CORRECTION',
+        'PUBLISHED'
+      )),
+      submitted_at TEXT,
+      reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      reviewed_at TEXT,
+      review_note TEXT DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS marks_submission_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      teacher_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      academic_year_id INTEGER REFERENCES academic_years(id) ON DELETE SET NULL,
+      class_id INTEGER REFERENCES classes(id) ON DELETE SET NULL,
+      subject_id INTEGER REFERENCES subjects(id) ON DELETE SET NULL,
+      term TEXT NOT NULL DEFAULT '',
+      action TEXT NOT NULL CHECK (action IN (
+        'SAVED_DRAFT',
+        'SUBMITTED',
+        'APPROVED',
+        'RETURNED_FOR_CORRECTION',
+        'PUBLISHED'
+      )),
+      entries_count INTEGER NOT NULL DEFAULT 0,
+      status_snapshot TEXT NOT NULL DEFAULT 'DRAFT',
+      note TEXT DEFAULT '',
+      actor_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_stu_assess_scope ON student_assessments(school_id, teacher_user_id, class_id, subject_id, term);
+    CREATE INDEX IF NOT EXISTS idx_marks_logs_school ON marks_submission_logs(school_id, teacher_user_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_acad_res_status ON academic_results(school_id, class_id, subject_id, term, submission_status);
+  `);
+
+  recordMigration.run(
+    '005_teacher_management_assessments',
+    'Teacher provisioning extensions, multi-component student assessments, marks draft/submission/review workflow, and digital report card metadata'
   );
 }
 

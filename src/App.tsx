@@ -8,6 +8,8 @@ import { apiJson, setActiveSchoolOverride, setAuthToken } from './api';
 import { AdminDashboard } from './components/AdminDashboard';
 import { ParentPortal } from './components/ParentPortal';
 import { PublicPortal } from './components/PublicPortal';
+import { StudentPortal } from './components/StudentPortal';
+import { TeacherPortal } from './components/TeacherPortal';
 import type { Lang } from './i18n';
 import type { School, User } from './types';
 
@@ -24,10 +26,26 @@ export default function App() {
   const initialVerifyCode = params.get('verify') || undefined;
   const initialSchoolSlug = params.get('school') || undefined;
   const initialPageSlug = params.get('page') || undefined;
+  const initialView = params.get('view') || undefined;
+  const initialResetToken = params.get('reset_token') || undefined;
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
   }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
+
+  useEffect(() => {
+    let robotsMeta = document.querySelector<HTMLMetaElement>('meta[name="robots"]');
+    if (!robotsMeta) {
+      robotsMeta = document.createElement('meta');
+      robotsMeta.name = 'robots';
+      document.head.appendChild(robotsMeta);
+    }
+    robotsMeta.content = user ? 'noindex, nofollow' : 'index, follow';
+  }, [user]);
 
   useEffect(() => {
     if (school) {
@@ -88,12 +106,42 @@ export default function App() {
         initialVerifyCode={initialVerifyCode}
         initialSchoolSlug={initialSchoolSlug}
         initialPageSlug={initialPageSlug}
+        initialView={initialView}
+        initialResetToken={initialResetToken}
         onAuthenticated={handleAuthenticated}
       />
     );
   }
 
-  if ((user.role === 'parent' || user.role === 'student') && school) {
+  if (user.role === 'teacher' && school) {
+    return (
+      <TeacherPortal
+        user={user}
+        school={school}
+        lang={lang}
+        onChangeLang={setLang}
+        theme={theme}
+        onToggleTheme={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
+        onLogout={handleLogout}
+      />
+    );
+  }
+
+  if (user.role === 'student' && school) {
+    return (
+      <StudentPortal
+        user={user}
+        school={school}
+        lang={lang}
+        onChangeLang={setLang}
+        theme={theme}
+        onToggleTheme={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
+        onLogout={handleLogout}
+      />
+    );
+  }
+
+  if (user.role === 'parent' && school) {
     return (
       <ParentPortal
         user={user}
