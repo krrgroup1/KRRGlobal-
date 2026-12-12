@@ -1,0 +1,34 @@
+/*
+Theme Name: KRR GLOBAL
+Theme URI: https://krrglobal.com
+Author: KRR GLOBAL
+Author URI: https://krrglobal.com
+Description: Responsive, bilingual (English/French), accessibility-conscious WordPress theme for the KRR GLOBAL School Management Platform and educational institutions. Theme-independent from core school-management logic; supports Customizer branding, CPT programmes/trades/news/FAQs, SEO metadata, and strict public-only AdSense placement.
+Version: 2.0.0
+Requires at least: 6.0
+Tested up to: 6.7
+Requires PHP: 8.0
+License: GNU General Public License v2 or later
+License URI: https://www.gnu.org/licenses/gpl-2.0.html
+Text Domain: krr-global-theme
+Tags: education, school, bilingual, accessibility-ready, custom-logo, custom-menu, featured-images, responsive-layout
+*/
+
+:root {
+  --krr-navy: #0f2942;
+  --krr-navy-deep: #091a2c;
+  --krr-emerald: #047857;
+  --krr-amber: #d97706;
+  --krr-slate-50: #f8fafc;
+  --krr-slate-200: #e2e8f0;
+  --krr-slate-600: #475569;
+  --krr-slate-900: #0f172a;
+}
+
+body {
+  margin: 0;
+  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  color: var(--krr-slate-900);
+  background: var(--krr-slate-50);
+  line-height: 1.6;
+}

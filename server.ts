@@ -14,6 +14,7 @@ import { paymentsAndReceiptsRouter } from './server/routes/paymentsAndReceipts.t
 import { reportCardScannerRouter } from './server/routes/reportCardScanner.ts';
 import { saasControlRouter } from './server/routes/saasControl.ts';
 import { teacherPortalRouter } from './server/routes/teacherPortal.ts';
+import { wordpressBridgeRouter } from './server/routes/wordpressBridge.ts';
 import { backfillCompleteClassesForAllSchools } from './server/services/feeSnapshotService.ts';
 import { processDueReminders } from './server/services/notificationService.ts';
 import { getPlatformSettings } from './server/services/saasService.ts';
@@ -205,6 +206,7 @@ async function startServer() {
   app.use('/api', operationsAndPortalRouter);
   app.use('/api', teacherPortalRouter);
   app.use('/api', developerApiRouter);
+  app.use('/api', wordpressBridgeRouter);
 
   // Deployment deliverables inventory endpoint
   app.get('/api/deployment/deliverables', (_req, res) => {

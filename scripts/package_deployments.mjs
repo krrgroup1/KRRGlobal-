@@ -76,9 +76,11 @@ function main() {
   createPrivateStorageSkeleton(path.join(infCore, 'private_storage'));
   fs.copyFileSync(path.join(ROOT, 'deploy/infinityfree/README.md'), path.join(infDir, 'README_INFINITYFREE.md'));
 
-  // 5. WordPress Plugin Bundle
+  // 5. WordPress Theme, Core Plugin & Bridge Bundles
   const wpDir = path.join(OUT_ROOT, 'wordpress-plugin/krr-global-school');
-  copyTree(path.join(ROOT, 'php-core/wordpress-plugin/krr-global-school'), wpDir);
+  copyTree(path.join(ROOT, 'KRR-GLOBAL-WORDPRESS/source-code/integration-bridge/krr-global-school'), wpDir);
+  copyTree(path.join(ROOT, 'KRR-GLOBAL-WORDPRESS/theme'), path.join(OUT_ROOT, 'wordpress-plugin/theme'));
+  copyTree(path.join(ROOT, 'KRR-GLOBAL-WORDPRESS/plugins'), path.join(OUT_ROOT, 'wordpress-plugin/plugins'));
 
   // 6. Full VPS / Node.js + PHP Bundle (zero secrets or live DB data included)
   const vpsDir = path.join(OUT_ROOT, 'vps-full');

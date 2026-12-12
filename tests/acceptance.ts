@@ -21,6 +21,7 @@ async function runAcceptanceSuite() {
   const { saasControlRouter } = await import(path.join(origCwd, 'server/routes/saasControl.ts'));
   const { teacherPortalRouter } = await import(path.join(origCwd, 'server/routes/teacherPortal.ts'));
   const { developerApiRouter } = await import(path.join(origCwd, 'server/routes/developerApi.ts'));
+  const { wordpressBridgeRouter } = await import(path.join(origCwd, 'server/routes/wordpressBridge.ts'));
 
   initializeDatabase();
 
@@ -36,6 +37,7 @@ async function runAcceptanceSuite() {
   app.use('/api', saasControlRouter);
   app.use('/api', teacherPortalRouter);
   app.use('/api', developerApiRouter);
+  app.use('/api', wordpressBridgeRouter);
 
   const server = app.listen(0);
   const addr = server.address() as { port: number };
@@ -2452,7 +2454,24 @@ async function runAcceptanceSuite() {
     const devAdminSrc = fs.readFileSync(path.join(origCwd, 'src/components/admin/DeveloperApiAdminPanel.tsx'), 'utf8');
     assert(!devPortalSrc.includes('adsbygoogle') && !devAdminSrc.includes('adsbygoogle'), 'Developer API views must never render ads');
 
-    console.log('ALL KRR GLOBAL CRITICAL ACCEPTANCE TESTS PASSED (SECTIONS 1–42 + COMMERCIAL DEVELOPER API MARKETPLACE).');
+    // 43. WordPress Bridge & Non-Destructive Snapshot Export Verification
+    const wpManifest = await req('/wp-bridge/manifest');
+    assert.strictEqual(wpManifest.status, 200);
+    assert.strictEqual(wpManifest.json.platform, 'KRR GLOBAL');
+
+    const wpSnapDenied = await req('/wp-bridge/export-snapshot', {
+      headers: { Authorization: `Bearer ${tokenA}` },
+    });
+    assert.strictEqual(wpSnapDenied.status, 403, 'School owner must not export platform-wide WP migration snapshot');
+
+    const wpSnapOk = await req('/wp-bridge/export-snapshot', {
+      headers: { Authorization: `Bearer ${superToken}` },
+    });
+    assert.strictEqual(wpSnapOk.status, 200);
+    assert(typeof wpSnapOk.json.sha256 === 'string' && wpSnapOk.json.sha256.length === 64, 'WP snapshot export must include SHA-256 digest');
+    assert.strictEqual(wpSnapOk.json.nonDestructive, true);
+
+    console.log('ALL KRR GLOBAL CRITICAL ACCEPTANCE TESTS PASSED (SECTIONS 1–43 + WORDPRESS BRIDGE & DEVELOPER API).');
   } finally {
     server.close();
     db.close();

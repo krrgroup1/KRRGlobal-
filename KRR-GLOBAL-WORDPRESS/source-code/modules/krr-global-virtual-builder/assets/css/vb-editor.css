@@ -1,0 +1,132 @@
+.krr-vb-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+}
+
+.krr-vb-topbar h1 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.krr-vb-status {
+  font-size: 12px;
+  font-weight: 600;
+  color: #047857;
+}
+
+.krr-vb-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.krr-vb-grid {
+  display: grid;
+  grid-template-columns: 260px 1fr 290px;
+  gap: 16px;
+  align-items: start;
+}
+
+.krr-vb-sidebar, .krr-vb-inspector {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 14px;
+}
+
+.krr-vb-palette {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.krr-vb-canvas-wrap {
+  background: #e2e8f0;
+  border-radius: 12px;
+  padding: 18px;
+  min-height: 620px;
+  display: flex;
+  justify-content: center;
+}
+
+.krr-vb-canvas {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 16px;
+  width: 100%;
+  transition: max-width 0.2s ease;
+}
+
+.krr-vb-device-tablet { max-width: 768px; }
+.krr-vb-device-mobile { max-width: 390px; }
+
+.krr-vb-block {
+  border: 2px dashed #cbd5e1;
+  border-radius: 8px;
+  padding: 14px;
+  margin-bottom: 12px;
+  background: #f8fafc;
+  cursor: pointer;
+}
+
+.krr-vb-block.is-selected {
+  border-color: #0f2942;
+  background: #ffffff;
+}
+
+.krr-vb-block-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #0f2942;
+}
+
+.krr-vb-field-group {
+  display: grid;
+  gap: 8px;
+}
+
+.krr-vb-field-group label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.krr-vb-field-group input[type="text"],
+.krr-vb-field-group input[type="url"],
+.krr-vb-field-group input[type="number"],
+.krr-vb-field-group select,
+.krr-vb-field-group textarea {
+  width: 100%;
+}
+
+.krr-vb-revisions {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+}
+
+@media (max-width: 1180px) {
+  .krr-vb-grid {
+    grid-template-columns: 1fr;
+  }
+}
