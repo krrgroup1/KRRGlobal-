@@ -905,6 +905,19 @@ operationsAndPortalRouter.delete(
   }
 );
 
+operationsAndPortalRouter.get('/school/announcements', authenticate, requireSchoolContext, (req, res) => {
+  const announcements = db
+    .prepare(
+      `SELECT id, title, body, is_public, created_at
+       FROM announcements
+       WHERE school_id = ?
+       ORDER BY created_at DESC, id DESC
+       LIMIT 100`
+    )
+    .all(req.effectiveSchoolId);
+  res.json({ announcements });
+});
+
 operationsAndPortalRouter.delete(
   '/school/announcements/:id',
   authenticate,

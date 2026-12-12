@@ -7,7 +7,9 @@ import { db, logAudit, SAAS_PROOFS_DIR } from '../db.ts';
 import {
   authenticate,
   escapeHtml,
+  getAllowedSuperAdminEmails,
   hashPassword,
+  isAllowedSuperAdminEmail,
   rateLimit,
   requireRoles,
   requireSchoolContext,
@@ -1596,3 +1598,84 @@ saasControlRouter.get(
     res.json({ ...effective, history });
   }
 );
+
+saasControlRouter.get(
+  '/saas/super-admins',
+  authenticate,
+  requireRoles('platform_super_admin'),
+  (_req, res) => {
+    const allowedEmails = getAllowedSuperAdminEmails();
+    const superAdmins = db
+      .prepare(
+        `SELECT id, full_name, email, phone, is_active, created_at
+         FROM users
+         WHERE role = 'platform_super_admin'
+         ORDER BY id ASC`
+      )
+      .all() as Array<{ id: number; full_name: string; email: string; phone: string; is_active: number; created_at: string }>;
+    res.json({ allowedEmails, superAdmins });
+  }
+);
+
+saasControlRouter.post(
+  '/saas/super-admins',
+  authenticate,
+  requireRoles('platform_super_admin'),
+  (req, res) => {
+    const { fullName, email, phone, password, language } = req.body ?? {};
+    if (!fullName || !email || !password || String(password).length < 8) {
+      res.status(400).json({ error: 'Full name, email, and password (min 8 chars) are required.' });
+      return;
+    }
+
+    const cleanEmail = String(email).trim().toLowerCase();
+    if (!isAllowedSuperAdminEmail(cleanEmail)) {
+      logAudit({
+        schoolId: null,
+        actorUserId: req.user!.id,
+        entityType: 'user',
+        entityId: cleanEmail,
+        action: 'UNAUTHORIZED_SUPER_ADMIN_GRANT_ATTEMPT',
+        details: { targetEmail: cleanEmail },
+        ipAddress: req.ip,
+      });
+      res.status(403).json({
+        error: 'Only authorized platform administrator emails may be granted Super Admin access.',
+      });
+      return;
+    }
+
+    const exists = db.prepare(`SELECT id FROM users WHERE LOWER(email) = ?`).get(cleanEmail);
+    if (exists) {
+      res.status(409).json({ error: 'An account with this email already exists.' });
+      return;
+    }
+
+    const ins = db
+      .prepare(
+        `INSERT INTO users (school_id, full_name, email, phone, password_hash, role, language)
+         VALUES (NULL, ?, ?, ?, ?, 'platform_super_admin', ?)`
+      )
+      .run(
+        String(fullName).trim(),
+        cleanEmail,
+        String(phone || '').trim(),
+        hashPassword(String(password)),
+        language === 'fr' ? 'fr' : 'en'
+      );
+
+    const newId = Number(ins.lastInsertRowid);
+    logAudit({
+      schoolId: null,
+      actorUserId: req.user!.id,
+      entityType: 'user',
+      entityId: newId,
+      action: 'AUTHORIZED_SUPER_ADMIN_PROVISIONED',
+      details: { email: cleanEmail },
+      ipAddress: req.ip,
+    });
+
+    res.status(201).json({ id: newId, email: cleanEmail, role: 'platform_super_admin' });
+  }
+);
+

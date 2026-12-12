@@ -14,6 +14,26 @@ export type UserRole =
   | 'parent'
   | 'student';
 
+const DEFAULT_SUPER_ADMIN_ALLOWLIST = [
+  'kreboy603@gmail.com',
+  'archinova360@gmail.com',
+  'madeccco@gmail.com',
+];
+
+export function getAllowedSuperAdminEmails(): string[] {
+  const raw = process.env.SUPER_ADMIN_ALLOWLIST_EMAILS?.trim();
+  if (!raw) return DEFAULT_SUPER_ADMIN_ALLOWLIST;
+  const parsed = raw
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  return parsed.length > 0 ? parsed : DEFAULT_SUPER_ADMIN_ALLOWLIST;
+}
+
+export function isAllowedSuperAdminEmail(email: string): boolean {
+  return getAllowedSuperAdminEmails().includes(email.trim().toLowerCase());
+}
+
 export interface AuthUser {
   id: number;
   school_id: number | null;
@@ -104,6 +124,11 @@ export function authenticate(req: Request, res: Response, next: NextFunction): v
     return;
   }
 
+  if (row.role === 'platform_super_admin' && !isAllowedSuperAdminEmail(row.email)) {
+    res.status(403).json({ error: 'This account is not authorized for Platform Super Admin access.' });
+    return;
+  }
+
   req.user = {
     id: row.id,
     school_id: row.school_id,
@@ -135,6 +160,10 @@ export function requireRoles(...allowed: UserRole[]) {
     }
     if (!allowed.includes(req.user.role)) {
       res.status(403).json({ error: 'Insufficient permissions for this action.' });
+      return;
+    }
+    if (req.user.role === 'platform_super_admin' && !isAllowedSuperAdminEmail(req.user.email)) {
+      res.status(403).json({ error: 'This account is not authorized for Platform Super Admin access.' });
       return;
     }
     next();

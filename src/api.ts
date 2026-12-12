@@ -44,14 +44,19 @@ export async function apiJson<T = unknown>(url: string, options?: RequestInit): 
   });
   const text = await resp.text();
   let data: unknown = {};
+  let parsedJson = true;
   try {
     data = text ? JSON.parse(text) : {};
   } catch {
+    parsedJson = false;
     data = { error: text };
   }
   if (!resp.ok) {
     const errMsg = (data as { error?: string })?.error || `Request failed (${resp.status})`;
     throw new Error(errMsg);
+  }
+  if (!parsedJson) {
+    throw new Error('Unexpected non-JSON API response received.');
   }
   return data as T;
 }

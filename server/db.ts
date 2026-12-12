@@ -15,6 +15,7 @@ export const BRANDING_DIR = path.join(STORAGE_BASE_DIR, 'branding');
 export const SIGNATURES_DIR = path.join(STORAGE_BASE_DIR, 'signatures');
 export const SCANNER_DIR = path.join(STORAGE_BASE_DIR, 'scanner_uploads');
 export const SAAS_PROOFS_DIR = path.join(STORAGE_BASE_DIR, 'saas_proofs');
+export const DEV_PROOFS_DIR = path.join(STORAGE_BASE_DIR, 'dev_proofs');
 
 for (const dir of [
   STORAGE_BASE_DIR,
@@ -25,6 +26,7 @@ for (const dir of [
   SIGNATURES_DIR,
   SCANNER_DIR,
   SAAS_PROOFS_DIR,
+  DEV_PROOFS_DIR,
 ]) {
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
@@ -1950,6 +1952,229 @@ export function initializeDatabase(): void {
   recordMigration.run(
     '005_teacher_management_assessments',
     'Teacher provisioning extensions, multi-component student assessments, marks draft/submission/review workflow, and digital report card metadata'
+  );
+
+  // Migration 006: Commercial Developer API Marketplace, Scoped API Keys, Orders & Usage Telemetry
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS developer_api_plans (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      code TEXT NOT NULL UNIQUE,
+      name_en TEXT NOT NULL,
+      name_fr TEXT NOT NULL DEFAULT '',
+      description_en TEXT NOT NULL DEFAULT '',
+      description_fr TEXT NOT NULL DEFAULT '',
+      billing_period TEXT NOT NULL DEFAULT 'MONTHLY' CHECK (billing_period IN ('MONTHLY', 'ANNUAL', 'LIFETIME')),
+      duration_days INTEGER NOT NULL DEFAULT 30,
+      price REAL NOT NULL DEFAULT 0,
+      currency TEXT NOT NULL DEFAULT 'XAF',
+      monthly_request_quota INTEGER NOT NULL DEFAULT 25000,
+      rate_limit_per_minute INTEGER NOT NULL DEFAULT 60,
+      max_api_keys INTEGER NOT NULL DEFAULT 2,
+      allowed_scopes_json TEXT NOT NULL DEFAULT '["usage:read","schools:read","academics:read","verify:read"]',
+      features_json TEXT NOT NULL DEFAULT '[]',
+      is_featured INTEGER NOT NULL DEFAULT 0,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      sort_order INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS developer_accounts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      full_name TEXT NOT NULL,
+      company_name TEXT NOT NULL DEFAULT '',
+      email TEXT NOT NULL UNIQUE,
+      phone TEXT NOT NULL DEFAULT '',
+      password_hash TEXT NOT NULL,
+      website_url TEXT NOT NULL DEFAULT '',
+      intended_use_case TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'SUSPENDED')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS developer_sessions (
+      token_hash TEXT PRIMARY KEY,
+      developer_id INTEGER NOT NULL REFERENCES developer_accounts(id) ON DELETE CASCADE,
+      expires_at TEXT NOT NULL,
+      ip_address TEXT DEFAULT '',
+      user_agent TEXT DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS developer_api_orders (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_number TEXT NOT NULL UNIQUE,
+      developer_id INTEGER NOT NULL REFERENCES developer_accounts(id) ON DELETE CASCADE,
+      plan_id INTEGER NOT NULL REFERENCES developer_api_plans(id) ON DELETE RESTRICT,
+      school_id INTEGER REFERENCES schools(id) ON DELETE SET NULL,
+      billing_period TEXT NOT NULL DEFAULT 'MONTHLY',
+      amount REAL NOT NULL DEFAULT 0,
+      currency TEXT NOT NULL DEFAULT 'XAF',
+      payment_method TEXT NOT NULL DEFAULT 'MTN_MOMO' CHECK (payment_method IN ('MTN_MOMO', 'ORANGE_MONEY', 'ADMIN_GRANT')),
+      transaction_ref TEXT NOT NULL DEFAULT '',
+      sender_number TEXT NOT NULL DEFAULT '',
+      payment_date TEXT NOT NULL DEFAULT '',
+      proof_stored_filename TEXT NOT NULL DEFAULT '',
+      proof_original_filename TEXT NOT NULL DEFAULT '',
+      proof_mime_type TEXT NOT NULL DEFAULT '',
+      proof_size_bytes INTEGER NOT NULL DEFAULT 0,
+      proof_sha256 TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'PENDING_PAYMENT' CHECK (status IN (
+        'PENDING_PAYMENT',
+        'PAYMENT_UNDER_REVIEW',
+        'APPROVED',
+        'REJECTED'
+      )),
+      reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      reviewed_at TEXT,
+      review_note TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS developer_api_subscriptions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      developer_id INTEGER NOT NULL REFERENCES developer_accounts(id) ON DELETE CASCADE,
+      plan_id INTEGER NOT NULL REFERENCES developer_api_plans(id) ON DELETE RESTRICT,
+      order_id INTEGER REFERENCES developer_api_orders(id) ON DELETE SET NULL,
+      school_id INTEGER REFERENCES schools(id) ON DELETE SET NULL,
+      status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'EXPIRED', 'SUSPENDED')),
+      starts_at TEXT NOT NULL DEFAULT (datetime('now')),
+      expires_at TEXT NOT NULL,
+      monthly_request_quota INTEGER NOT NULL DEFAULT 25000,
+      rate_limit_per_minute INTEGER NOT NULL DEFAULT 60,
+      max_api_keys INTEGER NOT NULL DEFAULT 2,
+      allowed_scopes_json TEXT NOT NULL DEFAULT '["usage:read","schools:read","academics:read","verify:read"]',
+      requests_used_month INTEGER NOT NULL DEFAULT 0,
+      quota_reset_at TEXT NOT NULL DEFAULT (datetime('now', '+30 days')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS developer_api_keys (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      developer_id INTEGER NOT NULL REFERENCES developer_accounts(id) ON DELETE CASCADE,
+      subscription_id INTEGER NOT NULL REFERENCES developer_api_subscriptions(id) ON DELETE CASCADE,
+      school_id INTEGER REFERENCES schools(id) ON DELETE SET NULL,
+      key_name TEXT NOT NULL,
+      key_prefix TEXT NOT NULL,
+      key_hash TEXT NOT NULL UNIQUE,
+      scopes_json TEXT NOT NULL DEFAULT '["usage:read","schools:read","academics:read","verify:read"]',
+      allowed_ips TEXT NOT NULL DEFAULT '',
+      webhook_url TEXT NOT NULL DEFAULT '',
+      webhook_secret_hash TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'REVOKED', 'EXPIRED')),
+      last_used_at TEXT,
+      total_requests INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      revoked_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS developer_api_usage_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      api_key_id INTEGER NOT NULL REFERENCES developer_api_keys(id) ON DELETE CASCADE,
+      developer_id INTEGER NOT NULL REFERENCES developer_accounts(id) ON DELETE CASCADE,
+      endpoint TEXT NOT NULL,
+      method TEXT NOT NULL,
+      status_code INTEGER NOT NULL,
+      latency_ms INTEGER NOT NULL DEFAULT 0,
+      ip_address TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_dev_orders_status ON developer_api_orders(status, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_dev_subs_dev ON developer_api_subscriptions(developer_id, status);
+    CREATE INDEX IF NOT EXISTS idx_dev_keys_hash ON developer_api_keys(key_hash, status);
+    CREATE INDEX IF NOT EXISTS idx_dev_usage_dev ON developer_api_usage_logs(developer_id, created_at DESC);
+  `);
+
+  const devPlansCount = (db.prepare(`SELECT COUNT(*) AS cnt FROM developer_api_plans`).get() as { cnt: number }).cnt;
+  if (devPlansCount === 0) {
+    const insDevPlan = db.prepare(
+      `INSERT INTO developer_api_plans (
+        code, name_en, name_fr, description_en, description_fr, billing_period, duration_days,
+        price, currency, monthly_request_quota, rate_limit_per_minute, max_api_keys,
+        allowed_scopes_json, features_json, is_featured, is_active, sort_order
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
+    );
+
+    insDevPlan.run(
+      'DEV_STARTER',
+      'Starter Integrator API',
+      'API Intégrateur Débutant',
+      'Ideal for school websites, WordPress portals, and anti-fraud document verification widgets.',
+      'Idéal pour les sites scolaires, portails WordPress et vérificateurs de reçus et bulletins.',
+      'MONTHLY',
+      30,
+      15000,
+      'XAF',
+      25000,
+      60,
+      2,
+      JSON.stringify(['usage:read', 'schools:read', 'academics:read', 'verify:read']),
+      JSON.stringify([
+        '25,000 API requests / month',
+        '60 requests / minute rate limit',
+        'Up to 2 scoped live API keys',
+        'Public school catalog, classes/trades & QR receipt/report card verification',
+      ]),
+      0,
+      1
+    );
+
+    insDevPlan.run(
+      'DEV_PRO',
+      'Growth EdTech API',
+      'API EdTech Croissance',
+      'Built for third-party mobile apps, admissions portals, and tuition reconciliation dashboards.',
+      'Conçu pour les applications mobiles tierces, portails d’admission et intégrations comptables.',
+      'MONTHLY',
+      30,
+      45000,
+      'XAF',
+      250000,
+      300,
+      5,
+      JSON.stringify(['usage:read', 'schools:read', 'academics:read', 'fees:read', 'verify:read', 'admissions:write']),
+      JSON.stringify([
+        '250,000 API requests / month',
+        '300 requests / minute rate limit',
+        'Up to 5 scoped live API keys + IP allowlisting',
+        'Programmatic online admissions submission & published fee schedule sync',
+      ]),
+      1,
+      2
+    );
+
+    insDevPlan.run(
+      'DEV_ENTERPRISE',
+      'Enterprise Partner Suite',
+      'Suite Partenaire Entreprise',
+      'Full annual commercial license for national school networks, fintechs, and SaaS integrators.',
+      'Licence commerciale annuelle complète pour réseaux scolaires, fintechs et éditeurs SaaS.',
+      'ANNUAL',
+      365,
+      350000,
+      'XAF',
+      2000000,
+      1200,
+      20,
+      JSON.stringify(['usage:read', 'schools:read', 'academics:read', 'fees:read', 'verify:read', 'admissions:write']),
+      JSON.stringify([
+        '2,000,000 API requests / month',
+        '1,200 requests / minute burst limit',
+        'Up to 20 API keys + OpenAPI 3.1 schema access',
+        'Multi-school tenant access & priority engineering support',
+      ]),
+      0,
+      3
+    );
+  }
+
+  recordMigration.run(
+    '006_commercial_developer_api',
+    'Commercial developer API plans, developer accounts, purchase orders, scoped API keys, and request usage telemetry'
   );
 }
 

@@ -61,10 +61,10 @@ export function SchoolOperationsPanel({
   section,
   canAdmin,
   canAcademics,
-  students,
-  classes,
-  subjects,
-  staffList,
+  students = [],
+  classes = [],
+  subjects = [],
+  staffList = [],
   onNotify,
   onRefreshStaff,
 }: SchoolOperationsPanelProps) {
@@ -123,27 +123,27 @@ export function SchoolOperationsPanel({
           apiJson<{ requests: LeaveRequestRecord[] }>('/api/school/leave-requests'),
           apiJson<{ records: DisciplinaryRecord[] }>('/api/school/disciplinary'),
         ]);
-        setAttRecords(aRes.records);
-        setTimetable(tRes.slots);
-        setEvents(eRes.events);
-        setLeaveRequests(lRes.requests);
-        setDiscipline(dRes.records);
+        setAttRecords(Array.isArray(aRes.records) ? aRes.records : []);
+        setTimetable(Array.isArray(tRes.slots) ? tRes.slots : []);
+        setEvents(Array.isArray(eRes.events) ? eRes.events : []);
+        setLeaveRequests(Array.isArray(lRes.requests) ? lRes.requests : []);
+        setDiscipline(Array.isArray(dRes.records) ? dRes.records : []);
       } else if (section === 'hr_staff') {
         const [depRes, stAttRes] = await Promise.all([
           apiJson<{ departments: Department[] }>('/api/school/departments'),
           apiJson<{ records: Array<Record<string, unknown>> }>('/api/school/staff-attendance').catch(() => ({ records: [] })),
         ]);
-        setDepartments(depRes.departments);
-        setStaffAtt(stAttRes.records);
+        setDepartments(Array.isArray(depRes.departments) ? depRes.departments : []);
+        setStaffAtt(Array.isArray(stAttRes.records) ? stAttRes.records : []);
       } else if (section === 'messaging') {
         const [mRes, cRes, aRes] = await Promise.all([
           apiJson<{ messages: PortalMessage[] }>('/api/messages'),
           apiJson<{ contacts: Array<{ id: number; full_name: string; role: string }> }>('/api/messages/contacts'),
           apiJson<{ announcements: Array<{ id: number; title: string; body: string; created_at: string }> }>('/api/school/announcements').catch(() => ({ announcements: [] })),
         ]);
-        setMessages(mRes.messages);
-        setContacts(cRes.contacts);
-        setAnnouncements(aRes.announcements);
+        setMessages(Array.isArray(mRes.messages) ? mRes.messages : []);
+        setContacts(Array.isArray(cRes.contacts) ? cRes.contacts : []);
+        setAnnouncements(Array.isArray(aRes.announcements) ? aRes.announcements : []);
       } else if (section === 'modules_resources') {
         const [modRes, bkRes, lnRes, rsRes, trRes, bdRes] = await Promise.all([
           apiJson<{ modules: SchoolModuleSettings }>('/api/school/modules'),
@@ -153,13 +153,13 @@ export function SchoolOperationsPanel({
           apiJson<{ routes: TransportRoute[]; allocations: TransportAllocation[] }>('/api/school/transport/routes'),
           apiJson<{ allocations: BoardingAllocation[] }>('/api/school/boarding/allocations'),
         ]);
-        setModules(modRes.modules);
-        setBooks(bkRes.books);
-        setLoans(lnRes.loans);
-        setResources(rsRes.resources);
-        setRoutes(trRes.routes);
-        setTransportAlloc(trRes.allocations);
-        setBoarding(bdRes.allocations);
+        setModules(modRes.modules ?? null);
+        setBooks(Array.isArray(bkRes.books) ? bkRes.books : []);
+        setLoans(Array.isArray(lnRes.loans) ? lnRes.loans : []);
+        setResources(Array.isArray(rsRes.resources) ? rsRes.resources : []);
+        setRoutes(Array.isArray(trRes.routes) ? trRes.routes : []);
+        setTransportAlloc(Array.isArray(trRes.allocations) ? trRes.allocations : []);
+        setBoarding(Array.isArray(bdRes.allocations) ? bdRes.allocations : []);
       }
     } catch (err) {
       onNotify('error', (err as Error).message);

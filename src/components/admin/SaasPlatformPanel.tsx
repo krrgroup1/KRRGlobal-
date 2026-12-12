@@ -3,6 +3,7 @@ import {
   Building2,
   CheckCircle2,
   Clock,
+  Code2,
   CreditCard,
   Eye,
   FileText,
@@ -26,6 +27,7 @@ import type {
   SaasSubscriptionPlan,
   School,
 } from '../../types';
+import { DeveloperApiAdminPanel } from './DeveloperApiAdminPanel';
 
 interface SaasPlatformPanelProps {
   lang: Lang;
@@ -33,7 +35,7 @@ interface SaasPlatformPanelProps {
   onRefreshSchools: () => Promise<void> | void;
 }
 
-type ControlSubTab = 'applications' | 'schools' | 'plans' | 'settings' | 'website_seo';
+type ControlSubTab = 'applications' | 'schools' | 'plans' | 'settings' | 'website_seo' | 'developer_api';
 
 const ALL_MODULE_KEYS: Array<{ key: string; label: string }> = [
   { key: 'admissions', label: 'Online Admissions & OCR' },
@@ -249,11 +251,21 @@ export function SaasPlatformPanel({ lang, onNotify, onRefreshSchools }: SaasPlat
 
   const [settingsForm, setSettingsForm] = useState<SaasSettingsForm | null>(null);
   const [currenciesInput, setCurrenciesInput] = useState('XAF');
+  const [allowedSuperAdminEmails, setAllowedSuperAdminEmails] = useState<string[]>([]);
+  const [superAdmins, setSuperAdmins] = useState<
+    Array<{ id: number; full_name: string; email: string; phone: string; is_active: number; created_at: string }>
+  >([]);
+  const [superAdminForm, setSuperAdminForm] = useState({
+    fullName: '',
+    email: '',
+    phone: '',
+    password: '',
+  });
 
   async function loadAll(filterStatus = appStatusFilter) {
     setLoading(true);
     try {
-      const [ov, appRes, plansRes, schoolsRes, setRes] = await Promise.all([
+      const [ov, appRes, plansRes, schoolsRes, setRes, saRes] = await Promise.all([
         apiJson<NonNullable<typeof overview>>('/api/saas/overview'),
         apiJson<{ applications: SaasSchoolApplication[]; renewalPayments: SaasPaymentSubmission[] }>(
           `/api/saas/applications${filterStatus ? `?status=${encodeURIComponent(filterStatus)}` : ''}`
@@ -261,6 +273,17 @@ export function SaasPlatformPanel({ lang, onNotify, onRefreshSchools }: SaasPlat
         apiJson<{ plans: SaasSubscriptionPlan[] }>('/api/saas/plans'),
         apiJson<{ schools: School[] }>('/api/schools'),
         apiJson<{ settings: Record<string, unknown> }>('/api/saas/settings'),
+        apiJson<{
+          allowedEmails: string[];
+          superAdmins: Array<{
+            id: number;
+            full_name: string;
+            email: string;
+            phone: string;
+            is_active: number;
+            created_at: string;
+          }>;
+        }>('/api/saas/super-admins'),
       ]);
 
       setOverview(ov);
@@ -268,6 +291,14 @@ export function SaasPlatformPanel({ lang, onNotify, onRefreshSchools }: SaasPlat
       setRenewalPayments(appRes.renewalPayments);
       setPlans(plansRes.plans);
       setSchools(schoolsRes.schools);
+      setAllowedSuperAdminEmails(saRes.allowedEmails || []);
+      setSuperAdmins(saRes.superAdmins || []);
+      setSuperAdminForm((prev) => {
+        if (prev.email) return prev;
+        const claimed = new Set((saRes.superAdmins || []).map((u) => u.email.toLowerCase()));
+        const nextAllowed = (saRes.allowedEmails || []).find((e) => !claimed.has(e.toLowerCase())) || (saRes.allowedEmails || [])[0] || '';
+        return { ...prev, email: nextAllowed };
+      });
 
       const raw = setRes.settings;
       const acceptedCurrencies = Array.isArray(raw.accepted_currencies)
@@ -633,6 +664,24 @@ export function SaasPlatformPanel({ lang, onNotify, onRefreshSchools }: SaasPlat
     }
   }
 
+  async function provisionSuperAdmin(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const res = await apiJson<{ id: number; email: string }>('/api/saas/super-admins', {
+        method: 'POST',
+        body: JSON.stringify(superAdminForm),
+      });
+      onNotify('success', `Authorized Super Admin account activated for ${res.email}.`);
+      setSuperAdminForm({ fullName: '', email: '', phone: '', password: '' });
+      await loadAll();
+    } catch (err) {
+      onNotify('error', (err as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
   const filteredSchools = schools.filter((sc) => {
     const q = schoolSearch.trim().toLowerCase();
     if (!q) return true;
@@ -652,6 +701,7 @@ export function SaasPlatformPanel({ lang, onNotify, onRefreshSchools }: SaasPlat
     },
     { id: 'schools', label: 'Schools & Subscriptions', icon: Building2, badge: overview?.schoolsTotal },
     { id: 'plans', label: 'Plans & Quotas', icon: Layers },
+    { id: 'developer_api', label: 'Developer API Marketplace', icon: Code2 },
     { id: 'settings', label: 'Platform, MoMo & Rules', icon: Settings },
     { id: 'website_seo', label: 'Public Website, Policies & SEO', icon: Globe },
   ];
@@ -1903,6 +1953,144 @@ export function SaasPlatformPanel({ lang, onNotify, onRefreshSchools }: SaasPlat
         </form>
       )}
 
+      {subTab === 'settings' && settingsForm && (
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5 text-xs">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="font-display text-base font-bold flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-[#0F2942] dark:text-amber-400" />
+                Authorized Platform Super Administrators
+              </h2>
+              <p className="text-slate-600 dark:text-slate-400 mt-1">
+                Super Admin claims are strictly restricted to pre-authorized administrator emails. Provision remaining authorized accounts here.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid md:grid-cols-2 gap-4">
+            <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-4 space-y-2">
+              <div className="font-semibold text-slate-700 dark:text-slate-200">Authorized Allowlist Status</div>
+              <ul className="space-y-1.5">
+                {allowedSuperAdminEmails.map((allowedEmail) => {
+                  const account = superAdmins.find((u) => u.email.toLowerCase() === allowedEmail.toLowerCase());
+                  return (
+                    <li
+                      key={allowedEmail}
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
+                    >
+                      <span className="font-mono text-[11px]">{allowedEmail}</span>
+                      {account ? (
+                        <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-semibold">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          {account.is_active ? 'Active' : 'Inactive'}
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400 font-semibold">
+                          <Clock className="w-3.5 h-3.5" />
+                          Unclaimed
+                        </span>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+              {superAdmins.length > 0 && (
+                <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
+                  <div className="font-semibold text-slate-700 dark:text-slate-200 mb-1">Existing Super Admin Accounts</div>
+                  <div className="space-y-1">
+                    {superAdmins.map((u) => {
+                      const onAllowlist = allowedSuperAdminEmails.some((e) => e.toLowerCase() === u.email.toLowerCase());
+                      return (
+                        <div key={u.id} className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400">
+                          <span>
+                            {u.full_name} (<span className="font-mono">{u.email}</span>)
+                          </span>
+                          <span className={onAllowlist ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}>
+                            {onAllowlist ? 'Allowlisted' : 'Not on allowlist'}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <form onSubmit={provisionSuperAdmin} className="rounded-lg border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+              <div className="font-semibold text-slate-700 dark:text-slate-200">Activate Another Authorized Super Admin</div>
+              <div>
+                <label className="block font-semibold mb-1">Authorized Email</label>
+                <select
+                  required
+                  value={superAdminForm.email}
+                  onChange={(e) => setSuperAdminForm({ ...superAdminForm, email: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-[11px]"
+                >
+                  <option value="">Select authorized email...</option>
+                  {allowedSuperAdminEmails
+                    .filter((em) => !superAdmins.some((u) => u.email.toLowerCase() === em.toLowerCase()))
+                    .map((em) => (
+                      <option key={em} value={em}>
+                        {em}
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">Full Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={superAdminForm.fullName}
+                    onChange={(e) => setSuperAdminForm({ ...superAdminForm, fullName: e.target.value })}
+                    placeholder="Administrator Name"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Phone</label>
+                  <input
+                    type="text"
+                    value={superAdminForm.phone}
+                    onChange={(e) => setSuperAdminForm({ ...superAdminForm, phone: e.target.value })}
+                    placeholder="+2376..."
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Initial Password (min 8 chars)</label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={superAdminForm.password}
+                  onChange={(e) => setSuperAdminForm({ ...superAdminForm, password: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                />
+              </div>
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={
+                    saving ||
+                    !superAdminForm.email ||
+                    allowedSuperAdminEmails.every((em) =>
+                      superAdmins.some((u) => u.email.toLowerCase() === em.toLowerCase())
+                    )
+                  }
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#0F2942] text-white dark:bg-amber-600 font-semibold disabled:opacity-50"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Activate Authorized Super Admin
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* SUB-TAB 5: GROUP E — PUBLIC WEBSITE, POLICIES & SEO SETTINGS */}
       {subTab === 'website_seo' && settingsForm && (
         <form onSubmit={savePlatformSettings} className="space-y-6 text-xs">
@@ -2258,6 +2446,8 @@ export function SaasPlatformPanel({ lang, onNotify, onRefreshSchools }: SaasPlat
           </div>
         </form>
       )}
+
+      {subTab === 'developer_api' && <DeveloperApiAdminPanel lang={lang} onNotify={onNotify} />}
     </div>
   );
 }

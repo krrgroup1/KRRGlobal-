@@ -16,7 +16,7 @@ function copyTree(src, dest) {
 }
 
 function createPrivateStorageSkeleton(targetDir) {
-  const dirs = ['proofs', 'receipts', 'documents', 'branding', 'signatures', 'scanner', 'saas_proofs'];
+  const dirs = ['proofs', 'receipts', 'documents', 'branding', 'signatures', 'scanner', 'saas_proofs', 'dev_proofs'];
   ensureDir(targetDir);
   for (const d of dirs) {
     ensureDir(path.join(targetDir, d));

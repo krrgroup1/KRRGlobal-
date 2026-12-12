@@ -20,6 +20,7 @@ async function runAcceptanceSuite() {
   const { operationsAndPortalRouter } = await import(path.join(origCwd, 'server/routes/operationsAndPortal.ts'));
   const { saasControlRouter } = await import(path.join(origCwd, 'server/routes/saasControl.ts'));
   const { teacherPortalRouter } = await import(path.join(origCwd, 'server/routes/teacherPortal.ts'));
+  const { developerApiRouter } = await import(path.join(origCwd, 'server/routes/developerApi.ts'));
 
   initializeDatabase();
 
@@ -34,6 +35,7 @@ async function runAcceptanceSuite() {
   app.use('/api', operationsAndPortalRouter);
   app.use('/api', saasControlRouter);
   app.use('/api', teacherPortalRouter);
+  app.use('/api', developerApiRouter);
 
   const server = app.listen(0);
   const addr = server.address() as { port: number };
@@ -52,19 +54,71 @@ async function runAcceptanceSuite() {
   }
 
   try {
-    // 0. Claim initial platform_super_admin and verify unauthenticated /auth/register-school is blocked (403)
+    // 0. Enforce strict Super Admin allowlist (only kreboy603@gmail.com, archinova360@gmail.com, madeccco@gmail.com)
+    for (const badEmail of ['superadmin@krrglobal.test', 'kreboya603@gmail.com']) {
+      const deniedSetup = await req('/auth/setup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fullName: 'Unauthorized Claim',
+          email: badEmail,
+          phone: '+237670000001',
+          password: 'SuperPassword123!',
+        }),
+      });
+      assert.strictEqual(deniedSetup.status, 403, `Unauthorized Super Admin email ${badEmail} must be rejected with 403`);
+    }
+
     const setupRes = await req('/auth/setup', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         fullName: 'Platform Super Admin',
-        email: 'superadmin@krrglobal.test',
+        email: 'madeccco@gmail.com',
         phone: '+237670000000',
         password: 'SuperPassword123!',
       }),
     });
-    assert.strictEqual(setupRes.status, 201, 'Initial Super Admin setup failed');
+    assert.strictEqual(setupRes.status, 201, 'Authorized initial Super Admin setup failed');
     const superToken = String(setupRes.json.token);
+
+    // Unauthenticated /auth/setup must be locked even for another allowlisted email once claimed
+    const lockedSecondClaim = await req('/auth/setup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fullName: 'Second Claim Without Auth',
+        email: 'archinova360@gmail.com',
+        phone: '+237670000002',
+        password: 'SuperPassword123!',
+      }),
+    });
+    assert.strictEqual(lockedSecondClaim.status, 403, 'Unauthenticated /auth/setup must lock after first authorized claim');
+
+    // Authenticated Super Admin provisioning must reject non-allowlisted emails and permit allowlisted ones
+    const badGrant = await req('/saas/super-admins', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${superToken}` },
+      body: JSON.stringify({
+        fullName: 'Non Allowlisted Admin',
+        email: 'hacker@test.com',
+        phone: '+237670000003',
+        password: 'SuperPassword123!',
+      }),
+    });
+    assert.strictEqual(badGrant.status, 403, 'Non-allowlisted email must be rejected on POST /api/saas/super-admins');
+
+    const goodGrant = await req('/saas/super-admins', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${superToken}` },
+      body: JSON.stringify({
+        fullName: 'Second Authorized Admin',
+        email: 'kreboy603@gmail.com',
+        phone: '+237670000004',
+        password: 'SuperPassword123!',
+      }),
+    });
+    assert.strictEqual(goodGrant.status, 201, 'Allowlisted email must succeed on POST /api/saas/super-admins');
 
     const blockedPubReg = await req('/auth/register-school', {
       method: 'POST',
@@ -2189,7 +2243,216 @@ async function runAcceptanceSuite() {
     const teacherMgmtSrc = fs.readFileSync(path.join(origCwd, 'src/components/admin/TeacherManagementPanel.tsx'), 'utf8');
     assert(!teacherPortalSrc.includes('adsbygoogle') && !teacherMgmtSrc.includes('adsbygoogle'), 'Teacher portals must never render ads');
 
-    console.log('ALL KRR GLOBAL CRITICAL ACCEPTANCE TESTS PASSED (SECTIONS 1–41 + TEACHER MANAGEMENT, ASSESSMENT & REPORT CARDS).');
+    // =========================================================================
+    // SECTION 42: COMMERCIAL DEVELOPER API MARKETPLACE & /api/v1/* ENDPOINTS
+    // =========================================================================
+    const apiCatalog = await req('/public/developer-api/catalog');
+    assert.strictEqual(apiCatalog.status, 200);
+    const apiPlans = apiCatalog.json.plans as Array<{ id: number; code: string; allowed_scopes: string[] }>;
+    assert(apiPlans.length >= 3, 'Default commercial API plans must be seeded');
+    const proPlan = apiPlans.find((p) => p.code === 'DEV_PRO') || apiPlans[0];
+
+    const openApiRes = await req('/v1/openapi.json');
+    assert.strictEqual(openApiRes.status, 200);
+    assert.strictEqual(openApiRes.json.openapi, '3.1.0');
+
+    // Developer registers & submits Mobile Money order with proof file
+    const devReg = await req('/developer/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fullName: 'Dev Partner One',
+        companyName: 'EduSync Africa',
+        email: 'dev1@edusync.test',
+        phone: '+237677990011',
+        websiteUrl: 'https://edusync.example.org',
+        intendedUseCase: 'University integration & fee verification portal',
+        password: 'DevPassword123!',
+      }),
+    });
+    assert.strictEqual(devReg.status, 201, 'Developer registration failed');
+    const devToken = String(devReg.json.token);
+
+    const orderForm = new FormData();
+    orderForm.append('planId', String(proPlan.id));
+    orderForm.append('paymentMethod', 'MTN_MOMO');
+    orderForm.append('transactionRef', 'DEV.MOMO.2026.0001');
+    orderForm.append('senderNumber', '+237677990011');
+    orderForm.append('paymentDate', '2026-12-12');
+    orderForm.append('proofFile', new Blob([validPng], { type: 'image/png' }), 'api_proof.png');
+    const ordRes = await fetch(`${base}/developer/orders`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${devToken}` },
+      body: orderForm,
+    });
+    const ordJson = (await ordRes.json()) as Record<string, unknown>;
+    assert.strictEqual(ordRes.status, 201, 'Developer API order submission failed');
+    const devOrderId = Number(ordJson.id);
+
+    // Duplicate transaction ref must be rejected (409)
+    const dupOrdForm = new FormData();
+    dupOrdForm.append('planId', String(proPlan.id));
+    dupOrdForm.append('paymentMethod', 'MTN_MOMO');
+    dupOrdForm.append('transactionRef', 'DEV.MOMO.2026.0001');
+    const dupOrdRes = await fetch(`${base}/developer/orders`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${devToken}` },
+      body: dupOrdForm,
+    });
+    assert.strictEqual(dupOrdRes.status, 409, 'Duplicate developer transaction ref must return 409');
+
+    // Non-super-admin RBAC must be blocked from reviewing API orders
+    const unauthOverview = await req('/saas/developer-api/overview', {
+      headers: { Authorization: `Bearer ${tokenA}` },
+    });
+    assert.strictEqual(unauthOverview.status, 403, 'School admin must not access Super Admin API marketplace');
+
+    // Super Admin approves order -> activates developer API subscription
+    const approveOrder = await req(`/saas/developer-api/orders/${devOrderId}/review`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${superToken}` },
+      body: JSON.stringify({ action: 'APPROVE', reviewNote: 'MoMo payment confirmed.' }),
+    });
+    assert.strictEqual(approveOrder.status, 200);
+    const devSubId = Number(approveOrder.json.subscriptionId);
+
+    // Developer issues read-only key first (no admissions:write scope)
+    const keyCreate1 = await req('/developer/keys', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${devToken}` },
+      body: JSON.stringify({
+        subscriptionId: devSubId,
+        keyName: 'Read-Only Key',
+        scopes: ['usage:read', 'schools:read', 'academics:read', 'fees:read', 'verify:read'],
+      }),
+    });
+    assert.strictEqual(keyCreate1.status, 201);
+    const key1Id = Number(keyCreate1.json.id);
+    const rawKey1 = String(keyCreate1.json.apiKey);
+    assert(rawKey1.startsWith('krr_live_'), 'Issued API key must start with krr_live_');
+
+    // Verify dashboard masks key and never returns rawKey1 again
+    const devDash = await req('/developer/dashboard', { headers: { Authorization: `Bearer ${devToken}` } });
+    assert.strictEqual(devDash.status, 200);
+    assert(!devDash.text.includes(rawKey1), 'Raw API key must never be stored or re-exposed after issuance');
+
+    // Consume live /api/v1/* endpoints with X-API-Key
+    const v1Usage = await req('/v1/account/usage', { headers: { 'X-API-Key': rawKey1 } });
+    assert.strictEqual(v1Usage.status, 200);
+    assert(v1Usage.headers.get('x-ratelimit-limit'), 'X-RateLimit-Limit header required');
+    assert(v1Usage.headers.get('x-quota-remaining'), 'X-Quota-Remaining header required');
+
+    const v1Schools = await req('/v1/schools', { headers: { 'X-API-Key': rawKey1 } });
+    assert.strictEqual(v1Schools.status, 200);
+    const v1SchoolSlug = String(((v1Schools.json.schools as Array<{ slug: string }>)[0] || {}).slug || '');
+    assert(v1SchoolSlug.length > 0);
+
+    const v1Struct = await req(`/v1/schools/${v1SchoolSlug}/structure`, { headers: { 'X-API-Key': rawKey1 } });
+    assert.strictEqual(v1Struct.status, 200);
+    assert(Array.isArray(v1Struct.json.classes));
+
+    const v1Fee = await req(`/v1/schools/${v1SchoolSlug}/fee-schedule`, { headers: { 'X-API-Key': rawKey1 } });
+    assert.strictEqual(v1Fee.status, 200);
+
+    const v1VerifyRcp = await req(`/v1/verify/receipt/${verificationCode}`, { headers: { 'X-API-Key': rawKey1 } });
+    assert.strictEqual(v1VerifyRcp.status, 200);
+    assert.strictEqual(v1VerifyRcp.json.verified, true);
+
+    // Missing scope must be rejected (403)
+    const blockedWrite = await req('/v1/admissions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-API-Key': rawKey1 },
+      body: JSON.stringify({
+        schoolSlug: v1SchoolSlug,
+        studentFullName: 'Scope Blocked Student',
+        parentFullName: 'Test Parent',
+        parentEmail: 'scope@test.org',
+        parentPhone: '+237670000999',
+      }),
+    });
+    assert.strictEqual(blockedWrite.status, 403, 'Key without admissions:write must receive 403');
+
+    // Issue second key with admissions:write -> submit admission via /api/v1/admissions
+    const keyCreate2 = await req('/developer/keys', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${devToken}` },
+      body: JSON.stringify({
+        subscriptionId: devSubId,
+        keyName: 'Write Admissions Key',
+        scopes: ['usage:read', 'admissions:write'],
+      }),
+    });
+    assert.strictEqual(keyCreate2.status, 201);
+    const rawKey2 = String(keyCreate2.json.apiKey);
+
+    const v1Admission = await req('/v1/admissions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${rawKey2}` },
+      body: JSON.stringify({
+        schoolSlug: v1SchoolSlug,
+        studentFullName: 'API Enrolled Student',
+        gender: 'Female',
+        parentFullName: 'API Guardian',
+        parentEmail: 'apiguardian@test.org',
+        parentPhone: '+237670008888',
+      }),
+    });
+    assert.strictEqual(v1Admission.status, 201, 'Programmatic admission via /api/v1/admissions failed');
+    assert.strictEqual(v1Admission.json.status, 'SUBMITTED');
+
+    // Key rotation invalidates old key & authorizes new rotated key
+    const rotRes = await req(`/developer/keys/${key1Id}/rotate`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${devToken}` },
+    });
+    assert.strictEqual(rotRes.status, 200);
+    const rotatedKey1 = String(rotRes.json.apiKey);
+    assert.notStrictEqual(rotatedKey1, rawKey1);
+
+    const oldKeyRejected = await req('/v1/schools', { headers: { 'X-API-Key': rawKey1 } });
+    assert.strictEqual(oldKeyRejected.status, 401, 'Old rotated API key must immediately fail');
+
+    const newKeyAccepted = await req('/v1/schools', { headers: { 'X-API-Key': rotatedKey1 } });
+    assert.strictEqual(newKeyAccepted.status, 200, 'Rotated API key must authenticate');
+
+    // Super Admin revokes key -> blocks immediately
+    const adminRevoke = await req(`/saas/developer-api/keys/${key1Id}/revoke`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${superToken}` },
+    });
+    assert.strictEqual(adminRevoke.status, 200);
+
+    const revokedKeyRejected = await req('/v1/schools', { headers: { 'X-API-Key': rotatedKey1 } });
+    assert.strictEqual(revokedKeyRejected.status, 401, 'Revoked API key must immediately fail');
+
+    // School announcements GET/POST/DELETE check (prevents undefined announcements array crash)
+    const annCreate = await req('/school/announcements', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokenA}` },
+      body: JSON.stringify({ title: 'Term 2 Closing Notice', body: 'Closing ceremony on Friday.', isPublic: true }),
+    });
+    assert.strictEqual(annCreate.status, 201);
+    const annId = Number(annCreate.json.id);
+
+    const annList = await req('/school/announcements', {
+      headers: { Authorization: `Bearer ${tokenA}` },
+    });
+    assert.strictEqual(annList.status, 200);
+    assert(Array.isArray(annList.json.announcements), 'GET /school/announcements must return announcements array');
+    assert((annList.json.announcements as Array<{ id: number }>).some((a) => a.id === annId));
+
+    const annDel = await req(`/school/announcements/${annId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${tokenA}` },
+    });
+    assert.strictEqual(annDel.status, 200);
+
+    // Ensure Developer API UI modules contain zero ad code
+    const devPortalSrc = fs.readFileSync(path.join(origCwd, 'src/components/DeveloperApiPortal.tsx'), 'utf8');
+    const devAdminSrc = fs.readFileSync(path.join(origCwd, 'src/components/admin/DeveloperApiAdminPanel.tsx'), 'utf8');
+    assert(!devPortalSrc.includes('adsbygoogle') && !devAdminSrc.includes('adsbygoogle'), 'Developer API views must never render ads');
+
+    console.log('ALL KRR GLOBAL CRITICAL ACCEPTANCE TESTS PASSED (SECTIONS 1–42 + COMMERCIAL DEVELOPER API MARKETPLACE).');
   } finally {
     server.close();
     db.close();

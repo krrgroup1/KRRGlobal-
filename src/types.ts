@@ -1470,3 +1470,152 @@ export interface TeacherDashboardData {
     student_name: string;
   }>;
 }
+
+export interface DeveloperApiScopeDef {
+  key: string;
+  label: string;
+}
+
+export interface DeveloperApiPlan {
+  id: number;
+  code: string;
+  name_en: string;
+  name_fr: string;
+  description_en: string;
+  description_fr: string;
+  billing_period: 'MONTHLY' | 'ANNUAL' | 'LIFETIME';
+  duration_days: number;
+  price: number;
+  currency: string;
+  monthly_request_quota: number;
+  rate_limit_per_minute: number;
+  max_api_keys: number;
+  allowed_scopes: string[];
+  features: string[];
+  is_featured: boolean;
+  is_active: boolean;
+  sort_order: number;
+}
+
+export interface DeveloperAccount {
+  id: number;
+  full_name: string;
+  company_name: string;
+  email: string;
+  phone: string;
+  website_url: string;
+  intended_use_case: string;
+  status: 'ACTIVE' | 'SUSPENDED';
+  created_at: string;
+}
+
+export interface DeveloperApiOrder {
+  id: number;
+  order_number: string;
+  developer_id: number;
+  developer_name?: string;
+  developer_email?: string;
+  company_name?: string;
+  plan_id: number;
+  plan_name?: string;
+  plan_code?: string;
+  school_id: number | null;
+  billing_period: string;
+  amount: number;
+  currency: string;
+  payment_method: 'MTN_MOMO' | 'ORANGE_MONEY' | string;
+  transaction_ref: string;
+  sender_number: string;
+  payment_date: string;
+  proof_stored_filename: string;
+  proof_original_filename: string;
+  notes: string;
+  status: 'PAYMENT_UNDER_REVIEW' | 'APPROVED' | 'REJECTED' | string;
+  reviewed_at: string | null;
+  review_note: string;
+  created_at: string;
+}
+
+export interface DeveloperApiSubscription {
+  id: number;
+  developer_id: number;
+  plan_id: number;
+  plan_code?: string;
+  plan_name?: string;
+  billing_period?: string;
+  price?: number;
+  currency?: string;
+  order_id: number | null;
+  school_id: number | null;
+  status: 'ACTIVE' | 'EXPIRED' | 'SUSPENDED' | string;
+  starts_at: string;
+  expires_at: string;
+  monthly_request_quota: number;
+  rate_limit_per_minute: number;
+  max_api_keys: number;
+  allowed_scopes: string[];
+  requests_used_month: number;
+  quota_reset_at: string;
+}
+
+export interface DeveloperApiKey {
+  id: number;
+  subscription_id: number;
+  school_id: number | null;
+  key_name: string;
+  key_prefix: string;
+  masked_key?: string;
+  scopes: string[];
+  allowed_ips: string;
+  webhook_url: string;
+  status: 'ACTIVE' | 'REVOKED' | string;
+  last_used_at: string | null;
+  total_requests: number;
+  created_at: string;
+  revoked_at: string | null;
+  plan_name?: string;
+  developer_name?: string;
+  developer_email?: string;
+  expires_at?: string;
+  requests_used_month?: number;
+  monthly_request_quota?: number;
+}
+
+export interface DeveloperApiUsageLog {
+  id: number;
+  api_key_id: number;
+  developer_id: number;
+  key_prefix?: string;
+  key_name?: string;
+  endpoint: string;
+  method: string;
+  status_code: number;
+  latency_ms: number;
+  ip_address: string;
+  created_at: string;
+}
+
+export interface DeveloperApiCatalog {
+  baseUrl: string;
+  openApiUrl: string;
+  scopes: DeveloperApiScopeDef[];
+  paymentChannels: {
+    mtn_momo_enabled: boolean;
+    mtn_momo_number: string;
+    mtn_momo_account_name: string;
+    mtn_momo_instructions: string;
+    orange_money_enabled: boolean;
+    orange_money_number: string;
+    orange_money_account_name: string;
+    orange_money_instructions: string;
+    support_email: string;
+  };
+  plans: DeveloperApiPlan[];
+  endpoints: Array<{
+    method: string;
+    path: string;
+    scope: string;
+    summary: string;
+  }>;
+}
+

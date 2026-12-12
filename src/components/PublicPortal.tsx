@@ -34,6 +34,7 @@ import type {
   User,
   WebsiteAdSettings,
 } from '../types';
+import { DeveloperApiPortal } from './DeveloperApiPortal';
 import { ResilientImage } from './ResilientImage';
 import { SaasOnboardingWizard } from './SaasOnboardingWizard';
 
@@ -84,7 +85,8 @@ type PublicView =
   | 'privacy'
   | 'terms'
   | 'payment-policy'
-  | 'verify';
+  | 'verify'
+  | 'developers';
 
 const DEFAULT_SAAS_SETTINGS: SaasPublicSettings = {
   platform_name: 'KRR GLOBAL',
@@ -212,9 +214,18 @@ export function PublicPortal({
   const [activePublicPageSlug, setActivePublicPageSlug] = useState<string>(initialPageSlug || 'home');
 
   const resolvedInitialView: PublicView = (
-    ['about', 'features', 'pricing', 'faq', 'contact', 'privacy', 'terms', 'payment-policy', 'verify'].includes(
-      initialView || ''
-    )
+    [
+      'about',
+      'features',
+      'pricing',
+      'faq',
+      'contact',
+      'privacy',
+      'terms',
+      'payment-policy',
+      'verify',
+      'developers',
+    ].includes(initialView || '')
       ? initialView
       : initialVerifyCode
         ? 'verify'
@@ -434,6 +445,7 @@ export function PublicPortal({
         terms: `Terms & Conditions — ${saasSettings.platform_name}`,
         'payment-policy': `Subscription & Payment Policy — ${saasSettings.platform_name}`,
         verify: `Verify Official Receipt or Report Card — ${saasSettings.platform_name}`,
+        developers: `Developer API Marketplace & Docs — ${saasSettings.platform_name}`,
       };
       const title = viewLabelMap[publicView] || saasSettings.seo_title;
       const desc = saasSettings.seo_meta_description || DEFAULT_SAAS_SETTINGS.seo_meta_description;
@@ -623,7 +635,8 @@ export function PublicPortal({
       !wizardState.open &&
       !verifyResult &&
       !initialVerifyCode &&
-      publicView !== 'verify'
+      publicView !== 'verify' &&
+      publicView !== 'developers'
   );
 
   // Reusable Verification Box (used on #verify section and ?view=verify)
@@ -747,10 +760,19 @@ export function PublicPortal({
     );
   }
 
-  // Dedicated Public Informational Page Renderer (?view=about | features | pricing | faq | contact | privacy | terms | payment-policy | verify)
+  // Dedicated Public Informational Page Renderer (?view=about | features | pricing | faq | contact | privacy | terms | payment-policy | verify | developers)
   function renderStandalonePublicView() {
     if (publicView === 'verify') {
       return renderVerificationBlock();
+    }
+    if (publicView === 'developers') {
+      return (
+        <DeveloperApiPortal
+          lang={lang}
+          platformName={saasSettings.platform_name}
+          onBackHome={() => navigateSection('home')}
+        />
+      );
     }
 
     const simpleDocMap: Partial<Record<PublicView, { title: string; subtitle: string; body: string }>> = {
@@ -1167,8 +1189,14 @@ export function PublicPortal({
             <button type="button" onClick={() => navigateSection('home', 'verify')} className="hover:text-slate-900 dark:hover:text-white whitespace-nowrap">
               {t(lang, 'navVerify')}
             </button>
-            <button type="button" onClick={() => navigateSection('home', 'contact')} className="hover:text-slate-900 dark:hover:text-white whitespace-nowrap">
-              Contact
+            <button
+              type="button"
+              onClick={() => navigateSection('developers')}
+              className={`hover:text-slate-900 dark:hover:text-white whitespace-nowrap ${
+                publicView === 'developers' ? 'text-[#0F2942] dark:text-amber-400 font-semibold' : ''
+              }`}
+            >
+              Developer API
             </button>
           </nav>
 
@@ -1205,6 +1233,13 @@ export function PublicPortal({
                 Platform Initial Setup
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => navigateSection('developers')}
+              className="font-semibold text-[#0F2942] dark:text-amber-400 hover:underline whitespace-nowrap"
+            >
+              API Marketplace
+            </button>
             <button
               type="button"
               onClick={() => openOnboarding(null, 'track')}
@@ -1720,6 +1755,7 @@ export function PublicPortal({
               <button type="button" onClick={() => navigateSection('about')} className="hover:underline">About Us</button>
               <button type="button" onClick={() => navigateSection('features')} className="hover:underline">Features</button>
               <button type="button" onClick={() => navigateSection('pricing')} className="hover:underline">Pricing Plans</button>
+              <button type="button" onClick={() => navigateSection('developers')} className="hover:underline font-semibold">Developer API</button>
               <button type="button" onClick={() => navigateSection('faq')} className="hover:underline">FAQ</button>
             </div>
           </div>
@@ -1878,7 +1914,7 @@ export function PublicPortal({
             {authTab === 'setup' && (
               <form onSubmit={handleSetupSubmit} className="mt-5 space-y-3 text-sm">
                 <p className="text-xs text-slate-600 dark:text-slate-400">
-                  Claim the initial Platform Super Admin account for this {saasSettings.platform_name} instance.
+                  Claim the initial Platform Super Admin account for {saasSettings.platform_name}. Access is strictly restricted to pre-authorized platform administrator email addresses.
                 </p>
                 <input
                   required

@@ -8,6 +8,7 @@ import { academicAndConfigRouter, getDefaultPublicPagesForSchool } from './serve
 import { admissionsAndAcademicsRouter } from './server/routes/admissionsAndAcademics.ts';
 import { authAndSchoolsRouter } from './server/routes/authAndSchools.ts';
 import { curriculumAndTradesRouter } from './server/routes/curriculumAndTrades.ts';
+import { developerApiRouter } from './server/routes/developerApi.ts';
 import { operationsAndPortalRouter } from './server/routes/operationsAndPortal.ts';
 import { paymentsAndReceiptsRouter } from './server/routes/paymentsAndReceipts.ts';
 import { reportCardScannerRouter } from './server/routes/reportCardScanner.ts';
@@ -48,7 +49,7 @@ async function startServer() {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-School-Id, X-Requested-With, Accept');
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-School-Id, X-API-Key, X-Requested-With, Accept');
     }
     if (req.method === 'OPTIONS') {
       res.status(204).end();
@@ -203,6 +204,7 @@ async function startServer() {
   app.use('/api', reportCardScannerRouter);
   app.use('/api', operationsAndPortalRouter);
   app.use('/api', teacherPortalRouter);
+  app.use('/api', developerApiRouter);
 
   // Deployment deliverables inventory endpoint
   app.get('/api/deployment/deliverables', (_req, res) => {
@@ -263,6 +265,11 @@ async function startServer() {
       },
     ];
     res.json({ targets, packagerCommand: 'npm run package:deployments' });
+  });
+
+  // Never allow unmatched /api/* routes to fall through to SPA HTML
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
   });
 
   // Vite middleware in development, static dist in production

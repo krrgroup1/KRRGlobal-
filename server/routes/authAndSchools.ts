@@ -4,7 +4,9 @@ import {
   authenticate,
   createSession,
   deleteSessionByToken,
+  getAllowedSuperAdminEmails,
   hashPassword,
+  isAllowedSuperAdminEmail,
   rateLimit,
   requireRoles,
   requireSchoolContext,
@@ -22,11 +24,24 @@ import { getDefaultPublicPagesForSchool } from './academicAndConfig.ts';
 
 export const authAndSchoolsRouter = Router();
 
+function countClaimedAllowedSuperAdmins(): number {
+  const allowed = getAllowedSuperAdminEmails();
+  if (allowed.length === 0) return 0;
+  const placeholders = allowed.map(() => '?').join(', ');
+  const row = db
+    .prepare(
+      `SELECT COUNT(*) AS cnt FROM users
+       WHERE role = 'platform_super_admin' AND is_active = 1 AND LOWER(email) IN (${placeholders})`
+    )
+    .get(...allowed) as { cnt: number };
+  return row.cnt;
+}
+
 authAndSchoolsRouter.get('/auth/bootstrap-status', (_req, res) => {
-  const userCount = (db.prepare(`SELECT COUNT(*) AS cnt FROM users`).get() as { cnt: number }).cnt;
+  const allowedClaimedCount = countClaimedAllowedSuperAdmins();
   const schoolCount = (db.prepare(`SELECT COUNT(*) AS cnt FROM schools WHERE is_active = 1`).get() as { cnt: number }).cnt;
   res.json({
-    needsSetup: userCount === 0,
+    needsSetup: allowedClaimedCount === 0,
     hasBootstrapPasscodeEnv: Boolean(process.env.ADMIN_BOOTSTRAP_PASSCODE?.trim()),
     publicSchoolCount: schoolCount,
   });
@@ -34,9 +49,26 @@ authAndSchoolsRouter.get('/auth/bootstrap-status', (_req, res) => {
 
 authAndSchoolsRouter.post('/auth/setup', rateLimit(10, 60_000), (req, res) => {
   const { fullName, email, phone, password, bootstrapPasscode, language } = req.body ?? {};
-  const existingCount = (db.prepare(`SELECT COUNT(*) AS cnt FROM users`).get() as { cnt: number }).cnt;
-  if (existingCount > 0) {
-    res.status(403).json({ error: 'Platform administrator is already configured. Please sign in.' });
+
+  if (!fullName || !email || !password || String(password).length < 8) {
+    res.status(400).json({ error: 'Full name, valid email, and password (min 8 chars) are required.' });
+    return;
+  }
+
+  const cleanEmail = String(email).trim().toLowerCase();
+  if (!isAllowedSuperAdminEmail(cleanEmail)) {
+    logAudit({
+      schoolId: null,
+      actorUserId: null,
+      entityType: 'user',
+      entityId: cleanEmail,
+      action: 'UNAUTHORIZED_SUPER_ADMIN_CLAIM_ATTEMPT',
+      details: { email: cleanEmail },
+      ipAddress: req.ip,
+    });
+    res.status(403).json({
+      error: 'This email address is not authorized to claim Platform Super Admin access.',
+    });
     return;
   }
 
@@ -46,17 +78,26 @@ authAndSchoolsRouter.post('/auth/setup', rateLimit(10, 60_000), (req, res) => {
     return;
   }
 
-  if (!fullName || !email || !password || String(password).length < 8) {
-    res.status(400).json({ error: 'Full name, valid email, and password (min 8 chars) are required.' });
+  const existingEmail = db.prepare(`SELECT id FROM users WHERE LOWER(email) = ?`).get(cleanEmail);
+  if (existingEmail) {
+    res.status(409).json({ error: 'An account with this email already exists. Please sign in.' });
     return;
   }
 
-  const cleanEmail = String(email).trim().toLowerCase();
+  const alreadyClaimed = countClaimedAllowedSuperAdmins() > 0;
+  const passcodeVerified = Boolean(configuredPasscode && bootstrapPasscode === configuredPasscode);
+  if (alreadyClaimed && !passcodeVerified) {
+    res.status(403).json({ error: 'Platform administrator is already configured. Please sign in.' });
+    return;
+  }
+
   const lang = language === 'fr' ? 'fr' : 'en';
 
   const result = db.transaction(() => {
-    const again = (db.prepare(`SELECT COUNT(*) AS cnt FROM users`).get() as { cnt: number }).cnt;
-    if (again > 0) throw new Error('ALREADY_CLAIMED');
+    const again = countClaimedAllowedSuperAdmins();
+    if (again > 0 && !passcodeVerified) {
+      throw new Error('ALREADY_CLAIMED');
+    }
 
     const userRes = db
       .prepare(
@@ -72,6 +113,7 @@ authAndSchoolsRouter.post('/auth/setup', rateLimit(10, 60_000), (req, res) => {
       entityType: 'user',
       entityId: userId,
       action: 'PLATFORM_SUPER_ADMIN_CLAIMED',
+      details: { email: cleanEmail },
       ipAddress: req.ip,
     });
     return userId;
@@ -287,7 +329,7 @@ authAndSchoolsRouter.post('/auth/login', rateLimit(20, 60_000), (req, res) => {
 
   const cleanEmail = String(email).trim().toLowerCase();
   const userRow = db
-    .prepare(`SELECT * FROM users WHERE email = ?`)
+    .prepare(`SELECT * FROM users WHERE LOWER(email) = ?`)
     .get(cleanEmail) as
     | {
         id: number;
@@ -309,6 +351,20 @@ authAndSchoolsRouter.post('/auth/login', rateLimit(20, 60_000), (req, res) => {
 
   if (!userRow.is_active) {
     res.status(403).json({ error: 'This user account has been deactivated.' });
+    return;
+  }
+
+  if (userRow.role === 'platform_super_admin' && !isAllowedSuperAdminEmail(userRow.email)) {
+    logAudit({
+      schoolId: null,
+      actorUserId: userRow.id,
+      entityType: 'user',
+      entityId: userRow.id,
+      action: 'UNAUTHORIZED_SUPER_ADMIN_LOGIN_BLOCKED',
+      details: { email: userRow.email },
+      ipAddress: req.ip,
+    });
+    res.status(403).json({ error: 'This email address is not authorized for Platform Super Admin access.' });
     return;
   }
 
